@@ -430,3 +430,22 @@ def test_regression_reset_without_converter_returns_tuple():
     result = env.reset()
     # Gymnasium requires (obs, info); observed: bare State.
     assert isinstance(result, tuple) and len(result) == 2
+
+
+def test_regression_multidiscrete_mask_uses_bool_not_bool8():
+    """C8: np.bool8 was removed in numpy 2.x. The MultiDiscrete branch of
+    valid_action_mask must use dtype=bool so it doesn't crash."""
+    import gymnasium as gym
+    import numpy as np
+    env = make_minislap_env(config4_converters(), with_converter=False)
+    env.reset()
+    n_thresholds = len(env.core_env.state.params.charging_thresholds)
+    n_cs = env.core_env.state.agv_manager.n_charging_stations
+    original = env.action_space
+    try:
+        env.action_space = gym.spaces.MultiDiscrete([n_thresholds, n_cs + 1])
+        mask = env.valid_action_mask()
+        assert mask.dtype == bool
+        assert mask.shape == (n_thresholds + n_cs + 1,)
+    finally:
+        env.action_space = original

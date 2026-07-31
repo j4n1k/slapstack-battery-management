@@ -636,7 +636,7 @@ class SlapEnv(gym.Env):
             #     cs_mask[0] = 0
 
             # Create a single flat array of the correct size
-            total_mask = np.ones(sum(self.action_space.nvec), dtype=np.bool8)
+            total_mask = np.ones(sum(self.action_space.nvec), dtype=bool)
 
             # Fill in the mask values at the correct positions
             start_idx = 0
