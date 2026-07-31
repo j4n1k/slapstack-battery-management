@@ -18,7 +18,6 @@ from slapstack_controls.storage_policies import (ClassBasedPopularity,
 
 from slapstack_controls.charging_policies import (FixedChargePolicy,
                                                   RandomChargePolicy,
-                                                  FullChargePolicy,
                                                   ChargingPolicy, LowTHChargePolicy)
 
 
@@ -117,8 +116,8 @@ params = SimulationParameters(
     use_case="crossstacks_bm",
     use_case_n_partitions=1,
     use_case_partition_to_use=0,
-    partition_by_day=True,
-    n_agvs=20,
+    partition_by_day=False,
+    n_agvs=22,
     generate_orders=False,
     verbose=False,
     resetting=False,
@@ -137,7 +136,7 @@ params = SimulationParameters(
     charging_thresholds=[40, 50, 60, 70, 80],
     charge_during_breaks=False,
     battery_capacity=52,
-    interrupt_charging_mode=True
+    interrupt_charging_mode=False
 )
 
 charging_strategies = get_charging_strategies()

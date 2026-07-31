@@ -1,11 +1,9 @@
-from experiments.experiment_commons import run_episode
+from experiments.slap_comparison.experiment_commons import run_episode
 # from slapstack.helpers import parallelize_heterogeneously
 from slapstack.interface_templates import SimulationParameters
-from slapstack_controls.charging_policies import FixedChargePolicy, LowTHChargePolicy, OpportunityChargePolicy
+from slapstack_controls.charging_policies import FixedChargePolicy, LowTHChargePolicy#, #OpportunityChargePolicy
 from slapstack_controls.storage_policies import ClosestOpenLocation
 # from slapstack_controls.storage_policies import OriginalShortestLeg
-from slapstack_controls.storage_policies import RandomOpenLocation
-from slapstack_controls.storage_policies import ClosestToNextRetrieval
 from slapstack_controls.storage_policies import ClosestToDestination
 from slapstack_controls.storage_policies import ShortestLeg
 
@@ -26,7 +24,7 @@ params = SimulationParameters(
     use_case="crossstacks",
     use_case_n_partitions=1,
     use_case_partition_to_use=0,
-    n_agvs=7,
+    n_agvs=8,
     generate_orders=False,
     verbose=False,
     resetting=False,
@@ -43,11 +41,11 @@ params = SimulationParameters(
     # update_partial_paths=False,
     agv_forks=1,
     charging_thresholds=[40, 50, 60, 70, 80],
-    battery_capacity=52
+    battery_capacity=52001000,
+    # partition_by_day=True
 )
 
 if __name__ == '__main__':
-
     storage_policies = get_storage_strategies()
     n_strategies = len(storage_policies)
     constraints_breached = True
@@ -60,7 +58,7 @@ if __name__ == '__main__':
             storage_strategy=ClosestToDestination(),
             charging_strategy=FixedChargePolicy(100),
             charging_check_strategy=LowTHChargePolicy(20),
-            print_freq=1000,
+            print_freq=10000,
             stop_condition=True,
             log_dir='./result_data_crosstacks/'
         )

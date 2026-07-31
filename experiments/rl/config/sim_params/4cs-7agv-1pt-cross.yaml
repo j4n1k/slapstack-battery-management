@@ -4,8 +4,9 @@ defaults:
 
 sim_params:
   use_case: crossstacks_bm
-  use_case_n_partitions: 1
+  use_case_n_partitions: 2
   use_case_partition_to_use: 0
+  n_cs: 4
   n_agvs: 7
   initial_pallets_storage_strategy: ClosestOpenLocation
   pure_lanes: False
@@ -14,6 +15,10 @@ sim_params:
   pallet_shift_penalty_factor: 90
   material_handling_time: 45
   compute_feature_trackers: True
+  partition_by_week: true
+  partition_by_day: false
+  interrupt_charging_mode: false
+  charge_during_breaks: false
   n_levels: 1
   door_to_door: True
   agv_forks: 1

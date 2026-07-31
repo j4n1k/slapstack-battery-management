@@ -19,7 +19,6 @@ from slapstack_controls.storage_policies import (ClassBasedPopularity,
 
 from slapstack_controls.charging_policies import (FixedChargePolicy,
                                                   RandomChargePolicy,
-                                                  FullChargePolicy,
                                                   ChargingPolicy)
 
 from stable_baselines3 import DQN

@@ -2,6 +2,7 @@ from typing import List
 
 from experiment_commons import run_episode
 from slapstack.interface_templates import SimulationParameters
+from slapstack_controls.charging_policies import FixedThreshold
 from slapstack_controls.storage_policies import (ClassBasedPopularity,
                                                  ClassBasedCycleTime,
                                                  ClosestOpenLocation, ConstantTimeGreedyPolicy)
@@ -39,6 +40,9 @@ def get_storage_strategies(nr_zones: List[int]):
 
 storage_policies = get_storage_strategies([2, 3, 5])
 
+charging_strategy = FixedThreshold(20, 80)
+charging_check_strategy = FixedThreshold(20, 80)
+
 params = SimulationParameters(
     use_case="wepastacks",
     use_case_n_partitions=1,
@@ -73,8 +77,8 @@ if __name__ == '__main__':
                     storage_strategy=storage_policies[i],
                     print_freq=1000, warm_start=True,
                     log_dir='./result_data_wepa/',
-                    charging_strategy=None,
-                    charging_check_strategy=None)
+                    charging_strategy=charging_strategy,
+                    charging_check_strategy=charging_check_strategy)
 
     # parallelize_heterogeneously(
     #     [run_episode] * n_strategies,

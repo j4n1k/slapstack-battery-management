@@ -1,3 +1,4 @@
+import cProfile
 import sys
 import time
 from typing import List, Union
@@ -165,7 +166,7 @@ if __name__ == '__main__':
     partitions_path = get_partitions_path("wepastacks_bm")
     delete_partitions_data(partitions_path)
     # parallel charging strat
-    n_partitions = 14
+    n_partitions = 1
     for pt in range(n_partitions):
         params = SimulationParameters(
             use_case="wepastacks_bm",
@@ -188,6 +189,7 @@ if __name__ == '__main__':
             battery_capacity=52,
             interrupt_charging_mode=False
         )
+
         parallelize_heterogeneously(
             [run_episode] * n_charging_strategies,
             list(zip([params] * n_charging_strategies,                    # params

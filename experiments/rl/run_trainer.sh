@@ -2,8 +2,8 @@
 
 # Define the project directory and virtualenv path
 PROJECT_DIR="/home/janikbischoff/Documents/projects/slapstack-battery-management"
-VENV_PATH="/home/janikbischoff/.virtualenvs/slapstack-battery-management/bin/activate"
-
+#VENV_PATH="/home/janikbischoff/.virtualenvs/slapstack-battery-management/bin/activate"
+VENV_PATH="/home/janikbischoff/Documents/projects/slapstack-battery-management/slapstack-battery-management/bin/activate"
 # Change to the experiments directory
 cd ${PROJECT_DIR}/experiments
 

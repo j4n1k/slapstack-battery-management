@@ -1,0 +1,4 @@
+agent:
+  name: "MBRL"
+  model_params:
+    ent_coef: 0.1
