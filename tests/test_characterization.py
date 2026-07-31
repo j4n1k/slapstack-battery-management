@@ -483,3 +483,61 @@ def test_regression_feature_converter_modify_state_preserves_cache():
     fc.modify_state(state)
     assert fc.flattened_entropies is sentinel, \
         "cache was reset (re-initialized) on second modify_state call"
+
+
+# ---------------------------------------------------------------------------
+# H. battery clamp invariant tests (S2 upper, S3 lower)
+# ---------------------------------------------------------------------------
+
+def test_regression_charge_battery_clamps_to_100():
+    """S2: charge_battery had only an assert (that prints on failure) with no
+    clamp. A large charging_time could push battery above 100."""
+    env = make_minislap_env(config4_converters(), with_converter=False)
+    env.reset()
+    agvm = env.core_env.state.agv_manager
+    agv_id = list(agvm.agv_index.keys())[0]
+    agv = agvm.agv_index[agv_id]
+    agv.battery = 90.0
+    # charge enough to exceed 100
+    big_time = (20.0 / agvm.charging_rate) + 1
+    agvm.charge_battery(big_time, agv_id)
+    assert agv.battery <= 100.0, f"battery exceeded 100: {agv.battery}"
+
+
+def test_regression_deplete_battery_clamps_to_0():
+    """S3: deplete_battery had no floor; a long route could push battery
+    below 0."""
+    env = make_minislap_env(config4_converters(), with_converter=False)
+    env.reset()
+    agvm = env.core_env.state.agv_manager
+    agv_id = list(agvm.agv_index.keys())[0]
+    agv = agvm.agv_index[agv_id]
+    agv.battery = 5.0
+    # deplete more than available
+    big_t = (10.0 / agvm.consumption_rate_unloaded) + 1
+    agvm.deplete_battery(big_t, loaded=False, agv_id=agv_id)
+    assert agv.battery >= 0.0, f"battery went below 0: {agv.battery}"
+
+
+# ---------------------------------------------------------------------------
+# I. action validation test (S7)
+# ---------------------------------------------------------------------------
+
+def test_regression_out_of_range_action_raises_valueerror_not_indexerror():
+    """S7: __transform_action indexes charging_thresholds[agent_action] before
+    the core sees it (RL path with output_converter). An out-of-range action
+    raised IndexError (a raw Python error) instead of a clean ValueError."""
+    env = make_minislap_env(
+        config4_converters(), thresholds=[40, 50, 60, 70, 80],
+        with_converter=True)
+    env.reset()
+    assert env.core_env.decision_mode == "charging"
+    bad_action = 999  # well outside Discrete(5)
+    try:
+        env.step(bad_action)
+    except ValueError:
+        pass  # expected after fix
+    except IndexError:
+        pytest.fail("IndexError instead of ValueError for out-of-range action")
+    except Exception as e:
+        pytest.fail(f"unexpected exception type {type(e).__name__}: {e}")

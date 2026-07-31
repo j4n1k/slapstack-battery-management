@@ -487,13 +487,9 @@ class AgvManager:
 
     def charge_battery(self, charging_time: int, agv_id: int):
         agv = self.agv_index[agv_id]
-        agv.battery += charging_time * self.charging_rate
+        agv.battery = min(100.0, agv.battery + charging_time * self.charging_rate)
         agv.charging_needed = False
         self.n_charging_agvs -= 1
-        try:
-            assert agv.battery <= 100
-        except:
-            print("battery > 100")
 
     def deplete_battery(self, t, loaded: bool, agv_id: int):
         agv = self.agv_index[agv_id]
@@ -501,7 +497,7 @@ class AgvManager:
             consumption = self.consumption_rate_loaded * t
         else:
             consumption = self.consumption_rate_unloaded * t
-        agv.battery -= consumption
+        agv.battery = max(0.0, agv.battery - consumption)
 
     def get_charging_station(self, agv_position, core=None):
         if len(self.free_charging_stations) > 0:

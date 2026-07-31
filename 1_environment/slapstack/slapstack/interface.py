@@ -114,6 +114,11 @@ class SlapEnv(gym.Env):
             self.last_action_taken = action
         else:
             self.last_action_taken = action#[0]
+        if isinstance(self.action_space, gym.spaces.Discrete) and \
+                isinstance(action, (int, np.integer)):
+            if action < 0 or action >= self.action_space.n:
+                raise ValueError(
+                    f"action {action} out of range for Discrete({self.action_space.n})")
         decision_mode = self.__core.decision_mode
         direct_action = self.__transform_action(action)
         state, done = self.__core.step(direct_action)

@@ -1038,7 +1038,7 @@ class Charging(Event):
             assert agv.battery <= target_battery
         except:
             print("soc less then target")
-        agv.battery = target_battery
+        agv.battery = min(100.0, target_battery)
         agv.charging_needed = False
         agvm.n_charging_agvs -= 1
         agvm.release_charging_station(self.cs_pos, agvm.agv_index[self.agv_id])
