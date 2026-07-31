@@ -497,7 +497,13 @@ def main(cfg: DictConfig):
 
         # Run evaluation episode
         if cfg.experiment.setting == "train":
-            best_model = model.load(os.path.join(best_model_path, "../best_model"))
+            best_model_file = os.path.join(best_model_path, "best_model.zip")
+            if os.path.exists(best_model_file):
+                best_model = model.load(os.path.join(best_model_path, "best_model"))
+            else:
+                print(f"Best model not found at {best_model_file}; "
+                      f"using the final trained model for evaluation.")
+                best_model = model
         elif cfg.experiment.setting == "eval":
             current_dir = os.path.dirname(os.path.abspath(__file__))
             model_path = os.path.join(current_dir, cfg.experiment.model_path)
