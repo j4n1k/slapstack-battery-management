@@ -17,9 +17,11 @@ from slapstack.interface_templates import SimulationParameters, SlapLogger, \
 
 class SlapEnv(gym.Env):
     def __init__(self, environment_parameters: SimulationParameters, seeds='',
-                 partitions=[None], logger: Union[SlapLogger, str, None] = None,
+                 partitions=None, logger: Union[SlapLogger, str, None] = None,
                  state_converter: Union[OutputConverter, None] = None,
                  action_converters: Union[List[StorageStrategy], None] = None):
+        if partitions is None:
+            partitions = [None]
         self.last_reward = None
         self.last_action_taken = None
         if bool(seeds):

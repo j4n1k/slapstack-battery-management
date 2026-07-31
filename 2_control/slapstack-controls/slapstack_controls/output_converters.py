@@ -353,9 +353,7 @@ class FeatureConverterCharging(OutputConverter):
         self.service_time_last_step = 0
         self.queue_last_step = 0
         self.time_last_step = 0
-        self.n_stacks = 30
         self.running_avg = 0
-        self.feature_stack = deque(maxlen=self.n_stacks)
         self.reward_setting = reward_setting
         self.max_distance_seen = 0
         self.history_window = 1000
@@ -947,17 +945,7 @@ class FeatureConverterCharging(OutputConverter):
         features = []
         for feature_name in self.feature_list:
             features.append(getattr(self, f'f_get_{feature_name}')(state))
-        # if not np.any(self.feature_stack):
-        #     self.feature_stack = np.zeros((self.n_stacks,
-        #                                   len(self.feature_list)))
-        self.feature_stack.append(features)
-        stacked_features = np.array(self.feature_stack)
-        if len(self.feature_stack) < self.n_stacks:
-            padding_needed = self.n_stacks - len(self.feature_stack)
-            padding = np.zeros((padding_needed, len(self.feature_list)))
-            stacked_features = np.vstack((padding, stacked_features))
         return np.array(features)
-        # return stacked_features
 
     def reset(self):
         self.n_observations = 0
@@ -971,7 +959,6 @@ class FeatureConverterCharging(OutputConverter):
         self.running_avg = 0
         self.rewards = []
         self.util_last_step = 0
-        self.feature_stack = deque(maxlen=self.n_stacks)
         # self.service_time_history = []
         # self.normalizer = RewardNormalizer()
 
