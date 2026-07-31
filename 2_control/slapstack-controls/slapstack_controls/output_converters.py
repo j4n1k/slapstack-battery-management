@@ -288,8 +288,6 @@ class FeatureConverter(OutputConverter):
         )
 
     def modify_state(self, state: State) -> np.ndarray:
-        self.__init__(self.feature_list)
-
         features = []
         for feature_name in self.feature_list:
             features.append(getattr(self, f'f_get_{feature_name}')(state))
@@ -753,7 +751,7 @@ class FeatureConverterCharging(OutputConverter):
     @staticmethod
     def f_get_t_next_order(state: State):
         if state.next_e:
-            return state.next_e.time - state.next_e.time  #/ 3600
+            return state.next_e.time - state.time  #/ 3600
         else:
             return 0
 

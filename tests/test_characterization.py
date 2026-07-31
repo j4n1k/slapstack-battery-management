@@ -449,3 +449,37 @@ def test_regression_multidiscrete_mask_uses_bool_not_bool8():
         assert mask.shape == (n_thresholds + n_cs + 1,)
     finally:
         env.action_space = original
+
+
+def test_regression_f_get_t_next_order_returns_delta_not_zero():
+    """C5: f_get_t_next_order computed state.next_e.time - state.next_e.time
+    (same operand twice), always returning 0. Should return the time delta
+    from state.time to state.next_e.time."""
+    from slapstack_controls.output_converters import FeatureConverterCharging
+    env = make_minislap_env(config4_converters(), with_converter=False)
+    env.reset()
+    state = env.core_env.state
+    assert state.next_e is not None, "test requires a pending next event"
+    result = FeatureConverterCharging.f_get_t_next_order(state)
+    expected = state.next_e.time - state.time
+    assert result == expected, f"expected {expected}, got {result}"
+
+
+def test_regression_feature_converter_modify_state_preserves_cache():
+    """C7: FeatureConverter.modify_state called self.__init__ on every
+    invocation, resetting all caches (flattened_entropies, fill_level_per_lane,
+    etc.) to None. After the fix, caches persist across calls."""
+    from slapstack_controls.output_converters import FeatureConverter
+    env = make_minislap_env(config4_converters(), with_converter=False)
+    env.reset()
+    state = env.core_env.state
+    fc = FeatureConverter(['lanewise_entropy_avg'])
+    fc.modify_state(state)
+    assert fc.flattened_entropies is not None
+    # Plant a sentinel; if __init__ runs, it resets to None and the feature
+    # re-computes from state (losing the sentinel).
+    sentinel = np.array([999.0])
+    fc.flattened_entropies = sentinel
+    fc.modify_state(state)
+    assert fc.flattened_entropies is sentinel, \
+        "cache was reset (re-initialized) on second modify_state call"
