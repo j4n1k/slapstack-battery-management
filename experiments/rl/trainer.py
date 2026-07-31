@@ -112,16 +112,15 @@ def run_episode(simulation_parameters: SimulationParameters,
         elif env.core_env.decision_mode == "charging_check":
             prev_event = env.core_env.previous_event
             # observations = env.current_state_repr
-            if isinstance(model, MaskablePPO) or isinstance(model, PolicyNet):
+            if isinstance(model, MaskablePPO):
                 action_masks = get_action_masks(env)
                 action, _states = model.predict(observations,
                                                 action_masks=action_masks,
                                                 deterministic=True)
                 data.append({"step": loop_controls.n_decisions, "features": observations, "action": action})
             else:
-                action = model.predict(observations,
-                                       deterministic=True)
-            # action = action[0].item()
+                action, _ = model.predict(observations,
+                                        deterministic=True)
         else:
             raise ValueError
         observations, reward, loop_controls.done, info, _ = env.step(action.item())
@@ -169,13 +168,14 @@ def run_episode(simulation_parameters: SimulationParameters,
     ExperimentLogger.print_episode_info(
         name, start, loop_controls.n_decisions,
         loop_controls.state)
-    data_np = np.stack([obs['features'] for obs in data])
-    data_pd = pd.DataFrame(data_np, columns=cfg.experiment.feature_list)
-    actions = np.stack([obs["action"] for obs in data])
-    data_pd = pd.concat([data_pd, pd.DataFrame(actions,
-                                               columns=["action"])], axis=1)
-    # data_pd.to_csv(log_dir + f"/data_day{pt_idx}.csv")
-    # df_actions.to_csv(log_dir + f'/pt_{pt_idx}_th{name}_actions.csv')
+    if data:
+        data_np = np.stack([obs['features'] for obs in data])
+        data_pd = pd.DataFrame(data_np, columns=cfg.experiment.feature_list)
+        actions = np.stack([obs["action"] for obs in data])
+        data_pd = pd.concat([data_pd, pd.DataFrame(actions,
+                                                   columns=["action"])], axis=1)
+    else:
+        data_pd = pd.DataFrame()
     return parametrization_failure, df_actions
 
 
@@ -326,31 +326,6 @@ def main(cfg: DictConfig):
         cfg=cfg
     )
 
-    # env = DummyVecEnv([
-    #         make_env(
-    #             sim_params=sim_params,
-    #             log_frequency=1000,
-    #             nr_zones=3,
-    #             log_dir=cfg.experiment.log_dir,
-    #             logfile_name=f"{cfg.model.agent.name}_{cfg.experiment.id}",
-    #             reward_setting=cfg.task.task.reward_setting,
-    #             partitions=cfg.experiment.t_pt,
-    #             cfg=cfg
-    #         ) # for _ in range(8)
-    #     ])
-
-    # env = VecNormalize(
-    #     env,
-    #     norm_obs=False,  # Normalize observations
-    #     norm_reward=True,  # Normalize rewards
-    #     clip_reward=10.0,  # Clip normalized rewards
-    #     gamma=0.99,  # Discount factor
-    #     training=True,  # Update reward normalization statistics during training,
-    # )
-
-    # env = VecMonitor(env)
-    # env = Monitor(env)
-
     eval_env: SlapEnv = get_env(
         sim_parameters=sim_params,
         log_frequency=1000,
@@ -362,29 +337,6 @@ def main(cfg: DictConfig):
         cfg=cfg
     )
 
-    # eval_env = DummyVecEnv([
-    #     make_env(
-    #         sim_params=sim_params,
-    #         log_frequency=1000,
-    #         nr_zones=3,
-    #         log_dir=cfg.experiment.log_dir,
-    #         logfile_name=f"{cfg.model.agent.name}_{cfg.experiment.id}",
-    #         reward_setting=1,
-    #         partitions=cfg.experiment.e_pt,
-    #         cfg=cfg
-    #     )
-    # ])
-    # eval_env = VecNormalize(
-    #     eval_env,
-    #     norm_obs=True,  # Normalize observations
-    #     norm_reward=False,  # Normalize rewards
-    #     clip_reward=10.0,  # Clip normalized rewards
-    #     gamma=0.99,  # Discount factor
-    #     training=False,  # Update reward normalization statistics during training
-    #     norm_obs_keys = ["travel_time_retrieval_avg", "average_distance", "utilization_time", "distance_retrieval_avg"]
-    # )
-    # eval_env = VecMonitor(eval_env)
-    # eval_env = Monitor(eval_env)
     # Create agent
     if cfg.model.agent.name == "PPO":
         env = ActionMasker(env, mask_fn)
@@ -393,11 +345,8 @@ def main(cfg: DictConfig):
                             MaskableActorCriticPolicy,
                             env,
                             verbose=2,
-                            tensorboard_log="./dqn_charging_tensorboard/",
+                            tensorboard_log=cfg.experiment.log_dir,
                             device="cpu",
-                            # learning_rate=1e-4,
-                            # n_epochs=5,
-                            # ent_coef=0.01
                             n_steps=512,
                             batch_size=512,
                             n_epochs=1,
@@ -408,7 +357,7 @@ def main(cfg: DictConfig):
             policy="MlpPolicy",
             env=env,
             verbose=1,
-            tensorboard_log="./dqn_charging_tensorboard/",
+            tensorboard_log=cfg.experiment.log_dir,
             ent_coef=0.001
         )
     elif cfg.model.agent.name == "DQN":
@@ -429,13 +378,13 @@ def main(cfg: DictConfig):
                 policy_kwargs=dict(
                 net_arch=[256, 256]),             # Larger network for richer state processing
                 verbose=1,
-                tensorboard_log="./dqn_charging_tensorboard/")
+                tensorboard_log=cfg.experiment.log_dir)
     elif cfg.model.agent.name == "RecurrentPPO":
         model = RecurrentPPO(
         "MlpLstmPolicy",
         env,
         verbose=1,
-        tensorboard_log="./dqn_charging_tensorboard/",
+        tensorboard_log=cfg.experiment.log_dir,
         ent_coef=0.001
     )
     elif cfg.model.agent.name == "SAC":
@@ -443,7 +392,7 @@ def main(cfg: DictConfig):
             policy="MlpPolicy",
             env=env,
             verbose=1,
-            tensorboard_log="./dqn_charging_tensorboard/"
+            tensorboard_log=cfg.experiment.log_dir
         )
     else:
         raise ValueError(f"Unknown model: {cfg.model.agent.name}")
@@ -475,11 +424,8 @@ def main(cfg: DictConfig):
         save_path=os.path.join(cfg.experiment.log_dir, "checkpoints"),
         name_prefix="rl_model"
     )
-    # wandb_callback = WandbCallback(verbose=2, log="all")
     wandb_callback = CustomWandbCallback(
-        # model_save_path=f"models/{run.id}",
         verbose=2,
-        # log="all",  # Log all variables
         log_interval=2048,
         reward_setting=cfg.task.task.reward_setting
     )
@@ -508,22 +454,8 @@ def main(cfg: DictConfig):
             current_dir = os.path.dirname(os.path.abspath(__file__))
             model_path = os.path.join(current_dir, cfg.experiment.model_path)
             best_model = model.load(model_path)
-            cfg.task.task.reward_setting = cfg.experiment.model_path.split("_")[3].split(".")[0]
-        #
-        # current_dir = os.path.dirname(os.path.abspath(__file__))
-        # model_path = os.path.join(current_dir, "best_model_R3.zip")
-        # best_model = model.load(model_path)
         if cfg.experiment.setting == "train" or cfg.experiment.setting == "eval":
             mean_eval_reward = run_evaluation(cfg, best_model, storage_strategy)
-
-        # evaluate_policy(
-        #     best_model,
-        #     eval_env,
-        #     n_eval_episodes=1,
-        #     render=False,
-        #     deterministic=True,
-        #     return_episode_rewards=True,
-        # )
     else:
         mean_eval_reward = run_evaluation(cfg, model, storage_strategy, state_converter=False)
     if run is not None:

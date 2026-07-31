@@ -264,7 +264,7 @@ class MaskableEvalCallback(EvalCallback):
                 if self.verbose >= 1:
                     print("New best mean reward!")
                 if self.best_model_save_path is not None:
-                    self.model.save(os.path.join(self.best_model_save_path, "../best_model"))
+                    self.model.save(os.path.join(self.best_model_save_path, "best_model"))
                 self.best_mean_reward = float(mean_reward)
                 # Trigger callback on new best model, if needed
                 if self.callback_on_new_best is not None:
@@ -338,7 +338,7 @@ class ParallelMaskableEvalCallback(MaskableEvalCallback):
             if self.best_model_save_path is not None:
                 if mean_reward > self.best_mean_reward:
                     self.best_mean_reward = mean_reward
-                    self.model.save(os.path.join(self.best_model_save_path, "../best_model"))
+                    self.model.save(os.path.join(self.best_model_save_path, "best_model"))
                     if self.verbose > 0:
                         print(f"Saving new best model to {self.best_model_save_path}")
 
