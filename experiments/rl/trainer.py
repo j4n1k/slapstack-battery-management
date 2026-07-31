@@ -1,12 +1,7 @@
-from os.path import sep, abspath, join
-
 import hydra
-import torch
-from gymnasium.vector import AsyncVectorEnv
 from omegaconf import DictConfig, OmegaConf
 import os
 import time
-from typing import Dict
 
 import pandas as pd
 import numpy as np
@@ -15,25 +10,21 @@ from sb3_contrib.common.maskable.policies import MaskableActorCriticPolicy
 from sb3_contrib.common.maskable.utils import get_action_masks
 
 from sb3_contrib.common.wrappers import ActionMasker
-from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.callbacks import EvalCallback, CheckpointCallback
-from stable_baselines3 import DQN, SAC
+from stable_baselines3 import DQN, SAC, PPO
 from sb3_contrib import MaskablePPO, RecurrentPPO
-from stable_baselines3.common.vec_env import SubprocVecEnv, DummyVecEnv, VecNormalize, VecMonitor
 from torch.utils.tensorboard import SummaryWriter
 import wandb
-# from wandb.integration.sb3 import WandbCallback
-from custom_callbacks import CustomWandbCallback, MaskableEvalCallback
+from experiments.rl.custom_callbacks import CustomWandbCallback, MaskableEvalCallback
 
-from experiment_commons import (ExperimentLogger, LoopControl,
-                                create_output_str, count_charging_stations, delete_prec_dima, gen_charging_stations,
-                                gen_charging_stations_left, get_layout_path, delete_partitions_data,
-                                get_partitions_path)
+from experiments.slap_comparison.experiment_commons import (ExperimentLogger, LoopControl,
+                                                            count_charging_stations, delete_prec_dima, gen_charging_stations,
+                                                            gen_charging_stations_left, get_layout_path, delete_partitions_data,
+                                                            get_partitions_path)
 from slapstack import SlapEnv
 from slapstack.interface_templates import SimulationParameters
 from slapstack_controls.output_converters import FeatureConverterCharging
-from slapstack_controls.storage_policies import ClosestOpenLocation, ConstantTimeGreedyPolicy, BatchFIFO, \
-    ClosestToDestination
+from slapstack_controls.storage_policies import ClosestOpenLocation, ConstantTimeGreedyPolicy, BatchFIFO
 from slapstack_controls.charging_policies import ChargingPolicy, LowTHChargePolicy, FixedChargePolicy
 
 
@@ -121,7 +112,7 @@ def run_episode(simulation_parameters: SimulationParameters,
         elif env.core_env.decision_mode == "charging_check":
             prev_event = env.core_env.previous_event
             # observations = env.current_state_repr
-            if isinstance(model, MaskablePPO):
+            if isinstance(model, MaskablePPO) or isinstance(model, PolicyNet):
                 action_masks = get_action_masks(env)
                 action, _states = model.predict(observations,
                                                 action_masks=action_masks,
@@ -254,7 +245,7 @@ def make_env(sim_params, log_frequency, nr_zones, logfile_name, log_dir, partiti
     return _init
 
 
-@hydra.main(config_path="config", config_name="config")
+@hydra.main(config_path="./config", config_name="config")
 def main(cfg: DictConfig):
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
     use_case_base = cfg.sim_params.use_case.split("_")[0]
@@ -282,15 +273,19 @@ def main(cfg: DictConfig):
         layout_new.to_csv(layout_path_present,
             header=None, index=False)
 
-    # Wandb Init
-    run = wandb.init(
-        # name=cfg.experiment.id,
-        project="rl-battery-management",
-        config=OmegaConf.to_container(cfg, resolve=True),
-        sync_tensorboard=True,  # auto-upload sb3's tensorboard metrics
-        monitor_gym=False,
-        save_code=False
-    )
+    # Wandb Init (opt-in via experiment.use_wandb; default false so local runs
+    # work without network access).
+    run = None
+    if cfg.experiment.get("use_wandb", False):
+        run = wandb.init(
+            # name=cfg.experiment.id,
+            project="rl-battery-management",
+            config=OmegaConf.to_container(cfg, resolve=True),
+            sync_tensorboard=True,  # auto-upload sb3's tensorboard metrics
+            monitor_gym=False,
+            save_code=False,
+            settings=wandb.Settings(console="off")
+        )
 
     # Set up simulation parameters
     storage_strategy = ClosestOpenLocation() if cfg.sim_params.initial_pallets_storage_strategy == "ClosestOpenLocation" else ConstantTimeGreedyPolicy()
@@ -354,6 +349,7 @@ def main(cfg: DictConfig):
     # )
 
     # env = VecMonitor(env)
+    # env = Monitor(env)
 
     eval_env: SlapEnv = get_env(
         sim_parameters=sim_params,
@@ -388,7 +384,7 @@ def main(cfg: DictConfig):
     #     norm_obs_keys = ["travel_time_retrieval_avg", "average_distance", "utilization_time", "distance_retrieval_avg"]
     # )
     # eval_env = VecMonitor(eval_env)
-
+    # eval_env = Monitor(eval_env)
     # Create agent
     if cfg.model.agent.name == "PPO":
         env = ActionMasker(env, mask_fn)
@@ -396,15 +392,44 @@ def main(cfg: DictConfig):
         model = MaskablePPO(
                             MaskableActorCriticPolicy,
                             env,
-                            verbose=1,
+                            verbose=2,
                             tensorboard_log="./dqn_charging_tensorboard/",
                             device="cpu",
                             # learning_rate=1e-4,
                             # n_epochs=5,
                             # ent_coef=0.01
+                            n_steps=512,
+                            batch_size=512,
+                            n_epochs=1,
+                            policy_kwargs=dict(net_arch=[64, 64]),
                             )
+    elif cfg.model.agent.name == "BasePPO":
+        model = PPO(
+            policy="MlpPolicy",
+            env=env,
+            verbose=1,
+            tensorboard_log="./dqn_charging_tensorboard/",
+            ent_coef=0.001
+        )
     elif cfg.model.agent.name == "DQN":
-        model = DQN("MlpPolicy", env, verbose=1, tensorboard_log="./dqn_charging_tensorboard/")
+        model = DQN("MlpPolicy", env,
+                learning_rate=1e-4,                # Slightly lower than default for stability
+                buffer_size=200_000,               # Large enough to store multiple episodes
+                learning_starts=5_000,             # Start training only after enough data is collected
+                batch_size=256,                    # Larger batch for more stable updates
+                tau=1.0,                           # Soft update coefficient (default)
+                gamma=0.99,                        # Discount factor; you might try 0.98 if rewards are long-delayed
+                train_freq=4,                      # Update every 4 environment steps
+                gradient_steps=1,                  # Number of gradient updates per train call
+                target_update_interval=1_000,      # Update target network every N steps
+                exploration_fraction=0.3,          # Decay exploration over 20% of total timesteps
+                exploration_initial_eps=1.0,       # Start fully random
+                exploration_final_eps=0.05,        # End with small random action probability
+                max_grad_norm=10,                  # Clip gradients to prevent instability
+                policy_kwargs=dict(
+                net_arch=[256, 256]),             # Larger network for richer state processing
+                verbose=1,
+                tensorboard_log="./dqn_charging_tensorboard/")
     elif cfg.model.agent.name == "RecurrentPPO":
         model = RecurrentPPO(
         "MlpLstmPolicy",
@@ -413,6 +438,13 @@ def main(cfg: DictConfig):
         tensorboard_log="./dqn_charging_tensorboard/",
         ent_coef=0.001
     )
+    elif cfg.model.agent.name == "SAC":
+        model = SAC(
+            policy="MlpPolicy",
+            env=env,
+            verbose=1,
+            tensorboard_log="./dqn_charging_tensorboard/"
+        )
     else:
         raise ValueError(f"Unknown model: {cfg.model.agent.name}")
 
@@ -443,11 +475,12 @@ def main(cfg: DictConfig):
         save_path=os.path.join(cfg.experiment.log_dir, "checkpoints"),
         name_prefix="rl_model"
     )
+    # wandb_callback = WandbCallback(verbose=2, log="all")
     wandb_callback = CustomWandbCallback(
         # model_save_path=f"models/{run.id}",
         verbose=2,
         # log="all",  # Log all variables
-        log_interval=1,
+        log_interval=2048,
         reward_setting=cfg.task.task.reward_setting
     )
     # Train the model
@@ -455,7 +488,7 @@ def main(cfg: DictConfig):
         if cfg.experiment.setting == "train":
             model.learn(
                 total_timesteps=cfg.experiment.total_timesteps,
-                callback=[checkpoint_callback, wandb_callback, eval_callback],
+                callback=[checkpoint_callback, eval_callback],
                 progress_bar=False,
                 log_interval=1,
                 tb_log_name=f"{cfg.experiment.name}_{cfg.model.agent.name}_{cfg.experiment.id}"
@@ -464,7 +497,7 @@ def main(cfg: DictConfig):
 
         # Run evaluation episode
         if cfg.experiment.setting == "train":
-            best_model = model.load(os.path.join(best_model_path, "best_model"))
+            best_model = model.load(os.path.join(best_model_path, "../best_model"))
         elif cfg.experiment.setting == "eval":
             current_dir = os.path.dirname(os.path.abspath(__file__))
             model_path = os.path.join(current_dir, cfg.experiment.model_path)
@@ -487,7 +520,8 @@ def main(cfg: DictConfig):
         # )
     else:
         mean_eval_reward = run_evaluation(cfg, model, storage_strategy, state_converter=False)
-    wandb.finish()
+    if run is not None:
+        wandb.finish()
     return mean_eval_reward
 
 

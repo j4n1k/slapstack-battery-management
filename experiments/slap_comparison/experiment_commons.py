@@ -3,10 +3,10 @@ import time
 import shutil
 import os
 from os.path import exists,  abspath, sep
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from stable_baselines3 import DQN, TD3, PPO, SAC
 from tqdm import tqdm
 
 from slapstack import SlapEnv
@@ -23,7 +23,7 @@ from slapstack_controls.storage_policies import (
 
 class ExperimentLogger(SlapLogger):
     def __init__(self, filepath: str, logfile_name: str = 'experiment_data',
-                 n_steps_between_saves=10000, nr_zones=3):
+                 n_steps_between_saves=10000, nr_zones=3, enable=False):
         super().__init__(filepath)
         self.n_steps_between_saves = n_steps_between_saves
         self.log_dir = filepath
@@ -33,11 +33,14 @@ class ExperimentLogger(SlapLogger):
         self.prev_n_orders = 0
         self.n_zones = nr_zones
         self.t_s = time.time()
+        self.enabled = enable
 
     def set_logfile_name(self, logfile: str):
         self.logfile_name = logfile
 
     def log_state(self):
+        if not self.enabled:
+            return
         s = self.slap_state
         first_step = len(self.log_data) == 0
         save_logs = len(self.log_data) % self.n_steps_between_saves == 0
@@ -221,6 +224,53 @@ class ExperimentLogger(SlapLogger):
         print(f"\t\tNumber of Visible AGVs: {es.agv_manager.n_visible_agvs}")
 
 
+class CompositeLogger(SlapLogger):
+    """Simple logger that forwards to ExperimentLogger (CSV) and writes
+    lightweight heatmap snapshots (JSON) without using the dangerous MatrixLogger.
+    """
+    def __init__(self, filepath: str, n_steps_between_saves=10, nr_zones=3):
+        super().__init__(filepath)
+        self.exp_logger = ExperimentLogger(filepath, n_steps_between_saves, nr_zones)
+        # Convert to forward slashes for create_folders compatibility
+        filepath_posix = filepath.replace('\\', '/') if filepath else None
+        self.heatmap_dir = f'{filepath_posix}/heatmaps' if filepath_posix else None
+        if self.heatmap_dir:
+            create_folders(f'{self.heatmap_dir}/dummy')
+        self.heatmap_interval = n_steps_between_saves
+
+    def set_logfile_name(self, logfile: str):
+        self.exp_logger.set_logfile_name(logfile)
+
+    def set_state(self, state: State):
+        self.slap_state = state
+        self.exp_logger.set_state(state)
+
+    def log_state(self):
+        # Log CSV metrics
+        self.exp_logger.log_state()
+        
+        # Write heatmap snapshot periodically (lightweight)
+        if self.heatmap_dir and self.slap_state:
+            n_steps = self.slap_state.n_steps + self.slap_state.n_silent_steps
+            if n_steps % self.heatmap_interval == 0:
+                try:
+                    # Convert forward slashes back to OS-appropriate separators for file operations
+                    heatmap_file = self.heatmap_dir.replace('/', os.sep) + os.sep + f'{n_steps}.json'
+                    state_dict = self.slap_state.to_dict()
+                    import json
+                    os.makedirs(self.heatmap_dir.replace('/', os.sep), exist_ok=True)
+                    with open(heatmap_file, 'w') as f:
+                        json.dump(state_dict, f)
+                except Exception as e:
+                    # Log error but don't crash
+                    print(f'[CompositeLogger] Warning: Could not write heatmap: {e}')
+
+    def write_logs(self):
+        self.exp_logger.write_logs()
+
+    def get_log(self):
+        return self.exp_logger.get_log()
+
 class LoopControl:
     def __init__(self, env: SlapEnv, pbar_on=True, steps_per_episode=None):
         self.done = False
@@ -258,12 +308,12 @@ def _init_run_loop(simulation_parameters, storage_strategy, log_dir):
     if hasattr(storage_strategy, 'n_zones'):
         environment: SlapEnv = get_episode_env(
             sim_parameters=simulation_parameters,
-            log_frequency=1000,
+            log_frequency=10,
             nr_zones=storage_strategy.n_zones, log_dir=log_dir)
     else:
         environment: SlapEnv = get_episode_env(
             sim_parameters=simulation_parameters,
-            log_frequency=1000, nr_zones=3, log_dir=log_dir)
+            log_frequency=10, nr_zones=3, log_dir=log_dir)
     loop_controls = LoopControl(environment)
     # state.state_cache.perform_sanity_check()
     environment.core_env.logger.set_logfile_name(
@@ -277,7 +327,7 @@ def run_episode(simulation_parameters: SimulationParameters,
                 charging_check_strategy: ChargingPolicy,
                 print_freq=0,
                 warm_start=False, log_dir='./result_data/',
-                stop_condition=False, pickle_at_decisions=np.infty,
+                stop_condition=False, pickle_at_decisions=np.inf,
                 testing=False,
                 ):
     pickle_path = (f'end_env_{storage_strategy.name}_'
@@ -347,6 +397,7 @@ def get_episode_env(sim_parameters: SimulationParameters,
             init=True,
             n_zones=nr_zones
         )
+    # Use CompositeLogger to get both CSV experiment logs and JSON heatmaps
     return SlapEnv(
         sim_parameters, seeds, partitions,
         logger=ExperimentLogger(
@@ -356,6 +407,9 @@ def get_episode_env(sim_parameters: SimulationParameters,
         action_converters=[BatchFIFO()])
 
 def create_output_str(model, net_arch):
+    # Imported lazily so that the simulator and the episode runner can be used
+    # without the RL stack (stable-baselines3 / torch) installed.
+    from stable_baselines3 import DQN, TD3, PPO, SAC
     output_string = None
     if isinstance(model, DQN):
         str_net = [str(layer) for layer in net_arch]
@@ -437,21 +491,28 @@ def gen_charging_stations_left(layout, n_cs) -> pd.DataFrame:
 
 def get_layout_path(use_case_base="wepastacks"):
     # Get the directory of the current file (trainer.py)
-    current_dir = sep.join(abspath(__file__).split(sep)[:-1])
+    current = Path().resolve()
+    parent_dir = None
+    for parent in [current] + list(current.parents):
+        if (parent / "pyproject.toml").exists():  # or setup.py, .git, etc.
+            parent_dir = parent
+
+    # current_dir = parent #sep.join(abspath(__file__).split(sep)[:-1])
 
     # Navigate up to the slapstack root directory
-    slapstack_dir = sep.join(current_dir.split(sep)[:-1])
+    # slapstack_dir = sep.join(current_dir.split(sep)[:-1])
 
     # Construct the path to 1_layout.csv
-    layout_path = sep.join([
-        slapstack_dir,
-        "1_environment",
-        "slapstack",
-        "slapstack",
-        "use_cases",
-        use_case_base,
-        '1_layout.csv'
-    ])
+    layout_path = parent_dir / f"1_environment/slapstack/slapstack/use_cases/{use_case_base}/1_layout.csv"
+    # layout_path = sep.join([
+    #     parent_dir,
+    #     "1_environment",
+    #     "slapstack",
+    #     "slapstack",
+    #     "use_cases",
+    #     use_case_base,
+    #     '1_layout.csv'
+    # ])
 
     # Verify that the file exists
     if not os.path.isfile(layout_path):
@@ -486,18 +547,23 @@ def delete_partitions_data(folder_path):
 
 def get_partitions_path(use_case):
     # Get the directory of the current file (trainer.py)
-    current_dir = sep.join(abspath(__file__).split(sep)[:-1])
+    current = Path().resolve()
+    parent_dir = None
+    for parent in [current] + list(current.parents):
+        if (parent / "pyproject.toml").exists():  # or setup.py, .git, etc.
+            parent_dir = parent
+    # current_dir = sep.join(abspath(__file__).split(sep)[:-1])
 
     # Navigate up to the slapstack root directory
-    slapstack_dir = sep.join(current_dir.split(sep)[:-1])
-
-    partitions_path = sep.join([
-        slapstack_dir,
-        "1_environment",
-        "slapstack",
-        "slapstack",
-        "use_cases",
-        use_case,
-        'partitions'
-    ])
+    # slapstack_dir = sep.join(current_dir.split(sep)[:-1])
+    partitions_path = parent_dir / f"1_environment/slapstack/slapstack/use_cases/{use_case}/partitions"
+    # partitions_path = sep.join([
+    #     slapstack_dir,
+    #     "1_environment",
+    #     "slapstack",
+    #     "slapstack",
+    #     "use_cases",
+    #     use_case,
+    #     'partitions'
+    # ])
     return partitions_path

@@ -8,8 +8,6 @@ from typing import Tuple, Dict, List, Set, Union
 from sortedcontainers import SortedList
 from collections import namedtuple, defaultdict
 
-from stable_baselines3 import DQN, SAC
-
 from slapstack.core import State, SlapCore
 from slapstack.core_events import Order, Retrieval
 from slapstack.core_state_agv_manager import AGV
