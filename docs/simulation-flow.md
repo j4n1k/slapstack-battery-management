@@ -119,11 +119,11 @@ Without an `output_converter`, charging/charging_check instead route through
 `__transform_a_charging_duration` (`interface.py:588`) which returns the raw
 action unchanged.
 
-Caveat: for `charging` mode, `threshold = charging_thresholds[agent_action]`
-can be **less than or equal to** the current battery, yielding a **negative
-`charging_duration`**. The mask (`interface.py:668`) prevents this only on the
-general Discrete branch, not on the 2-action branch (`interface.py:662`).
-See findings.
+Note: charging_duration is now clamped `>= 0` (C9 fix, commit `4154d1c`);
+previously, a threshold below the current battery could yield a negative
+duration that corrupted the event heap. The 2-action `[0,100]` mask was
+also aligned with the general Discrete branch so thresholds `<= battery`
+are masked out.
 
 ---
 
@@ -260,7 +260,7 @@ Intended (per README / `RL_CHARGING_ANALYSIS.md`, not all verified):
   not in the GoChargingCheck creation (which is unconditional).
 - `RL_CHARGING_ANALYSIS.md` references event names like "ChargingSecondLeg" —
   **no such class exists**; the charging completion event is named `Charging`
-  (`core_events.py:1004`). See findings (docs refer to nonexistent event class).
+  (`core_events.py:1004`). This is a documentation error in the analysis doc.
 - The analysis doc lists 10 strategy configurations (0..9) but
   `__setup_strategy_config` defines 0..9 (10 values) — consistent — though the
   doc's prose sometimes says "11 integer values".
