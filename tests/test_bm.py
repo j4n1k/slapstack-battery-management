@@ -1,11 +1,7 @@
-import json
 import os
 import time
-from collections import defaultdict
 
 import pandas as pd
-from math import floor
-from os.path import join
 from unittest import TestCase
 
 import torch
@@ -16,18 +12,13 @@ from sb3_contrib.common.wrappers import ActionMasker
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecMonitor, VecNormalize
 from torch.utils.data import TensorDataset, DataLoader
 
-from experiments.experiment_commons import run_episode, get_episode_env, get_partitions_path, delete_partitions_data, \
-    ExperimentLogger, LoopControl, get_layout_path
-from slapstack import SlapCore, SlapEnv
-import random
+from experiments.slap_comparison.experiment_commons import run_episode, ExperimentLogger, LoopControl, get_layout_path
+from slapstack import SlapEnv
 import numpy as np
 
 from slapstack.core_state import State
-from slapstack.helpers import print_3d_np
-from slapstack.interface_input import Input
 from slapstack.interface_templates import SimulationParameters, ChargingStrategy
-from slapstack_controls.charging_policies import FixedChargePolicy, LowTHChargePolicy, CombinedChargingPolicy, \
-    ChargingPolicy
+from slapstack_controls.charging_policies import FixedChargePolicy, LowTHChargePolicy, CombinedChargingPolicy, Opportunistic
 from slapstack_controls.output_converters import FeatureConverterCharging
 from slapstack_controls.storage_policies import ConstantTimeGreedyPolicy, ClosestOpenLocation, BatchFIFO
 from tests.experiment_commons import count_charging_stations, delete_prec_dima, gen_charging_stations
@@ -333,7 +324,7 @@ class TestSlapEnv(TestCase):
                                 charging_strategy=FixedChargePolicy(100),
                                 print_freq=1000, warm_start=False,
                                 log_dir='./logs/tests/amr_required/',
-                                charging_check_strategy=OpportunityChargePolicy(), testing=False,
+                                charging_check_strategy=Opportunistic(40, 80), testing=False,
                                 stop_condition=True)
         print("max cs overall: ", max_amr)
 
@@ -397,7 +388,7 @@ class TestSlapEnv(TestCase):
                                                    charging_strategy=FixedChargePolicy(100),
                                                    print_freq=1000, warm_start=False,
                                                    log_dir=f'./logs/tests/cs_required/',
-                                                   charging_check_strategy=OpportunityChargePolicy(), testing=False,
+                                                   charging_check_strategy=Opportunistic(40, 80), testing=False,
                                                    stop_condition=True)
             print(f"week {pt}: {n_cs} CS, {n_amr} AMR")
         print("max cs/ amr overall: ", max_cs, max_amr)
@@ -490,7 +481,7 @@ class TestSlapEnv(TestCase):
                                          charging_strategy=FixedChargePolicy(100),
                                          print_freq=100000, warm_start=False,
                                          log_dir='./logs/tests/no_bc_single_pt/',
-                                         charging_check_strategy=OpportunityChargePolicy(),
+                                         charging_check_strategy=Opportunistic(40, 80),
                                          testing=True)
 
     def test_opportunity_charging(self):
@@ -531,7 +522,7 @@ class TestSlapEnv(TestCase):
             final_state: State = self.run_episode(simulation_parameters=params,
                                              print_freq=1000,
                                              log_dir='./logs/tests/partitioning/go_charging',
-                                             charging_check_strategy=OpportunityChargePolicy(),
+                                             charging_check_strategy=Opportunistic(40, 80),
                                              testing=True,
                                              action_converters=[BatchFIFO(),
                                                                 ClosestOpenLocation(very_greedy=False),
@@ -564,7 +555,7 @@ class TestSlapEnv(TestCase):
         final_state: State = self.run_episode(simulation_parameters=params,
                                               print_freq=1000,
                                               log_dir='./logs/tests/partitioning/go_charging',
-                                              charging_check_strategy=OpportunityChargePolicy(),
+                                              charging_check_strategy=Opportunistic(40, 80),
                                               testing=True,
                                               action_converters=[BatchFIFO(),
                                                                  ClosestOpenLocation(very_greedy=False),
