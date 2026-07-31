@@ -10,3 +10,20 @@
 **/dist
 **/*.egg-info
 envs.png
+
+# Virtual environments
+.venv/
+venv/
+
+# Secrets / local env
+**/.env
+
+# Generated caches & run artifacts
+wandb/
+**/wandb/
+**/dqn_charging_tensorboard/
+**/logs/
+outputs/
+*.npy
+run_episode.prof
+tree.txt
