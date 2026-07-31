@@ -47,12 +47,15 @@ def test_reset_returns_obs_info_tuple_with_converter():
 
 
 def test_reset_returns_state_without_converter():
-    """Without an output_converter, reset returns the bare State (observed)."""
+    """Without an output_converter, reset returns (state, {}) — the state
+    itself is the observation (C1 fix)."""
     from slapstack.core_state import State
     env = make_minislap_env(config4_converters(), with_converter=False)
     result = env.reset()
-    # Observed behavior: bare State, not a tuple (documented defect C1).
-    assert isinstance(result, State)
+    assert isinstance(result, tuple) and len(result) == 2
+    obs, info = result
+    assert isinstance(obs, State)
+    assert info == {}
 
 
 def test_first_decision_mode_config4_is_charging():
@@ -402,18 +405,12 @@ def test_invariant_event_times_monotonic():
 
 
 # ---------------------------------------------------------------------------
-# G. known-defect regression tests (xfail -> Stage 5 flips to passing)
+# G. defect regression tests (fixed in Stage 5)
 # ---------------------------------------------------------------------------
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C9: charging duration can be negative when the chosen threshold is "
-           "below the current battery (RL/output-converter path). See "
-           "docs/stabilization-findings.md C9. Stage 5 fix: clamp >= 0 and "
-           "mask thresholds <= battery.")
-def test_regression_charging_duration_negative_when_threshold_below_battery():
-    """In the RL path (config 4 + output_converter), choosing action 0
-    (threshold 0) when battery > 0 yields a negative charging duration."""
+def test_regression_charging_duration_nonnegative_after_c9_fix():
+    """After the C9 fix, choosing a threshold below the current battery
+    (action 0, threshold 0) yields a non-negative charging duration."""
     env = make_minislap_env(
         config4_converters(), thresholds=[0, 100], with_converter=True)
     env.reset()
@@ -426,12 +423,9 @@ def test_regression_charging_duration_negative_when_threshold_below_battery():
     assert dur >= 0, f"negative charging duration: {dur}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C1: SlapEnv.reset() returns a bare State (not (obs, info)) when "
-           "no output_converter is attached. See docs/stabilization-findings.md "
-           "C1. Stage 5 fix: always return (obs, info).")
 def test_regression_reset_without_converter_returns_tuple():
+    """After the C1 fix, reset() always returns (obs, info) even without
+    an output_converter."""
     env = make_minislap_env(config4_converters(), with_converter=False)
     result = env.reset()
     # Gymnasium requires (obs, info); observed: bare State.

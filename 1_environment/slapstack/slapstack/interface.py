@@ -236,11 +236,11 @@ class SlapEnv(gym.Env):
         if self.autoplay():
             self.__skip_fixed_decisions(False)
         if self.__output_converter is not None:
-            self.__output_converter.reset(), None
+            self.__output_converter.reset()
             return self.__output_converter.modify_state(
                 self.__core.state), {}
         else:
-            return self.__core.state
+            return self.__core.state, {}
 
     def __skip_fixed_decisions(self, done):
         state_repr, reward = None, 0
@@ -522,7 +522,7 @@ class SlapEnv(gym.Env):
             agvm = self.core_env.state.agv_manager
             agv = self.core_env.state.agv_manager.agv_index[agv_id]
             charge_to_full = threshold - agv.battery
-            charging_duration = charge_to_full / agvm.charging_rate
+            charging_duration = max(0.0, charge_to_full / agvm.charging_rate)
             # charging_duration = threshold / agvm.charging_rate
             return charging_duration
         if self.__core.decision_mode == "delivery":
@@ -539,7 +539,7 @@ class SlapEnv(gym.Env):
                 agvm = self.core_env.state.agv_manager
                 agv = self.core_env.state.agv_manager.agv_index[agv_id]
                 charge_to_full = threshold - agv.battery
-                charging_duration = charge_to_full / agvm.charging_rate
+                charging_duration = max(0.0, charge_to_full / agvm.charging_rate)
                 # charging_duration = threshold / agvm.charging_rate
                 return charging_duration
             elif len(self.__core.inpt.params.charging_thresholds) == 2:
@@ -650,9 +650,11 @@ class SlapEnv(gym.Env):
             return total_mask
 
         if self.action_space.n == 2 and state.params.charging_thresholds[1] == 100:
-            mask = np.array([True, True])
-            if battery_level < 20:
+            mask = charging_thresholds > battery_level
+            if battery_level <= 20:
                 mask[0] = False
+            else:
+                mask[0] = True
             return mask
         else:
             mask = charging_thresholds > battery_level
