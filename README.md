@@ -286,30 +286,41 @@ Here we fix the strategies for SLAP, ULSP, and the Charging Duration Problem.
 
 # Getting Started
 ## Installation
-We publish this project alongside our experiment script and a control package containing various SLAP heuristics as well as a ULSP heuristic. To set up your environment and recreate our experiment results, the following steps can be taken:
+This project is packaged as a single installable project defined by the root
+`pyproject.toml` (it installs both the `slapstack` simulator and the
+`slapstack_controls` heuristics). The recommended workflow uses
+[`uv`](https://docs.astral.sh/uv/) and Python >= 3.11.
+
 1. Cloning the repository:
 	```
 	git clone https://github.com/malerinc/slapstack.git
+	cd slapstack
 	```
-2. To install the SLAPStack simulation and its controls run the following commands from the project root directory (this will build the Cython extensions and copy the use case data at the appropriate locations):
+2. Create a virtual environment and install the project:
 	```
-	pip install 1_environment/slapstack
-	pip install 2_control/slapstack-controls
+	uv venv
+	uv pip install -e .
 	```
-3. To run the experiment script, simply execute the `cmp` scripts located in the 
-experiments directory directly under the root:
+   The base install is enough to run the simulator, the controls heuristics and
+   the comparison/episode scripts (no RL stack, no network).
+3. (Optional) Install the RL stack for training/evaluation:
 	```
-   python slap_strategy_cmp_crossstacks.py
-   python slap_strategy_cmp_wepastacks.py
-   ```
+	uv pip install -e ".[rl]"
+	```
+   Additional extras: `[viz]` (matplotlib/seaborn for plots), `[dev]`
+   (pytest + notebook tooling). Combine as needed, e.g. `uv pip install -e ".[rl,viz,dev]"`.
+4. To run the comparison experiment scripts from the repository root:
+	```
+	python experiments/slap_comparison/slap_strategy_cmp_crossstacks.py
+	python experiments/slap_comparison/slap_strategy_cmp_wepastacks.py
+	```
 
-Note that both the `slapstack` and `slapstack-controls` packages are available 
-through pypi as well. To install from pypi, simply run
+WandB is **opt-in**: training defaults to offline. Enable online logging with
+`experiment.use_wandb=true` (Hydra override) or `WANDB_MODE=online`.
 
-```
-pip install slapstack
-pip install slapstack-controls
-```
+> Note: the legacy `slapstack` and `slapstack-controls` packages are also
+> published on PyPI (upstream, without the battery-management extensions). This
+> fork's canonical install is the root `pyproject.toml` above.
 
 ## Citing the Project
 If you use `SLAPStack`, `WEPAStacks` or `CrossStacks` in your research, you can 

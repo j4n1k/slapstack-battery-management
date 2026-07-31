@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "slapstack"
+version = "0.1.0"
+description = "Discrete-event simulation framework for block stacking warehouses with battery management"
+requires-python = ">=3.11"
+# Base runtime dependencies: enough to install, import and run the simulator
+# (slapstack) and the controls heuristics (slapstack_controls), as well as the
+# shared episode runner in experiments/slap_comparison/experiment_commons.py,
+# WITHOUT pulling in RL / tracking libraries.
+dependencies = [
+    "gymnasium",
+    "numpy",
+    "scipy",
+    "pandas",
+    "joblib",
+    "sortedcontainers",
+    "line-profiler>=5.0.2",
+    "tqdm",
+]
+
+# RL training stack (trainer.py, MaskablePPO, etc.). Install with:
+#   uv pip install -e ".[rl]"
+[project.optional-dependencies]
+rl = [
+    "torch",
+    "stable-baselines3",
+    "sb3-contrib>=2.0.0",
+    "hydra-core>=1.3.2",
+    "tensorboard>=2.20.0",
+    "wandb",
+]
+viz = [
+    "matplotlib",
+    "seaborn",
+]
+dev = [
+    "pytest",
+    "nbstripout",
+    "nbformat",
+    "einops>=0.8.2",
+    "tyro>=1.0.13",
+]
+
+[tool.setuptools.packages.find]
+# NOTE: the on-disk layout is nested, e.g. 1_environment/slapstack/slapstack/.
+# `where` must point at the directory that *directly* contains the importable
+# package dir, so that the package is importable as `slapstack` (not
+# `slapstack.slapstack`) and `slapstack_controls` (not
+# `slapstack_controls.slapstack_controls`).
+where = ["1_environment/slapstack", "2_control/slapstack-controls"]
+include = ["slapstack", "slapstack_controls"]
+
+# Ship the use-case data files (layout, orders, initial fill level) for every
+# use case. The generated `partitions/` directories are NOT shipped -- they are
+# recreated on first run.
+[tool.setuptools.package-data]
+slapstack = [
+    "use_cases/*/1_layout.csv",
+    "use_cases/*/2_orders.json",
+    "use_cases/*/3_initial_fill_lvl.json",
+]
