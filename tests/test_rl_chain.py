@@ -35,7 +35,7 @@ FEATURE_LIST = [
 ]
 
 
-def _make_rl_env(thresholds=None, reward_setting=6, decision_mode="charging"):
+def _make_rl_env(thresholds=None, reward_setting=6, decision_mode="charging_check"):
     params = SimulationParameters(
         use_case="minislap", use_case_n_partitions=1,
         use_case_partition_to_use=0, n_agvs=3, generate_orders=False,
@@ -44,15 +44,16 @@ def _make_rl_env(thresholds=None, reward_setting=6, decision_mode="charging"):
         pure_lanes=True, n_levels=3, agv_speed=2, unit_distance=1.4,
         pallet_shift_penalty_factor=20, compute_feature_trackers=True,
         charging_thresholds=thresholds or [40, 50, 60, 70, 80],
-        battery_capacity=10,
+        battery_capacity=52,
     )
     oc = FeatureConverterCharging(
         FEATURE_LIST, reward_setting=reward_setting, decision_mode=decision_mode)
+    # 3 converters (config 9): charging_check surfaced, charging autoplayed
     return SlapEnv(
         params, seeds=[56513], logger=no_op_logger(),
         state_converter=oc,
         action_converters=[BatchFIFO(), ClosestOpenLocation(very_greedy=False),
-                           FixedChargePolicy(100), LowTHChargePolicy(20)],
+                           FixedChargePolicy(100)],
     )
 
 
@@ -60,23 +61,21 @@ def _make_rl_env(thresholds=None, reward_setting=6, decision_mode="charging"):
 # 1. Reward propagation
 # ---------------------------------------------------------------------------
 
-def test_reward_nonzero_for_charging_decision():
-    """The agent's 'charging' decision must produce a non-zero reward.
-    The converter's decision_mode must match the agent's actual decision
-    mode ('charging' in config 4), not 'charging_check'."""
-    env = _make_rl_env(reward_setting=6, decision_mode="charging")
+def test_reward_nonzero_for_charging_check_decision():
+    """The agent's 'charging_check' decision must produce a non-zero reward.
+    In config 9 (3 converters, no go_charging), charging_check is surfaced
+    to the agent and the converter's decision_mode matches."""
+    env = _make_rl_env(reward_setting=6, decision_mode="charging_check")
     env.reset()
-    assert env.core_env.decision_mode == "charging"
-    obs, reward, done, trunc, info = env.step(2)
+    assert env.core_env.decision_mode == "charging_check"
+    obs, reward, done, trunc, info = env.step(1)
     assert reward != 0, f"reward was 0 (agent gets no learning signal)"
 
 
 def test_trainer_get_env_produces_nonzero_reward():
-    """The trainer's get_env sets up the converter. With the trainer's
-    config (combined task, reward_setting=6), the agent must get non-zero
-    rewards. This catches the regression where get_env used
-    decision_mode='charging_check' while the agent's actual mode is
-    'charging'."""
+    """The trainer's get_env sets up the converter with 3 converters
+    (config 9) and decision_mode='charging_check'. The agent's actual
+    decision mode must match and produce non-zero rewards."""
     from experiments.rl.trainer import get_env
     from hydra import compose, initialize_config_dir
     cfg_dir = os.path.abspath(os.path.join(
@@ -84,34 +83,33 @@ def test_trainer_get_env_produces_nonzero_reward():
     with initialize_config_dir(version_base=None, config_dir=cfg_dir,
                               job_name="test"):
         cfg = compose(config_name="config",
-                      overrides=["sim_params.n_agvs=2",
-                                 "sim_params.n_cs=2"])
+                      overrides=["sim_params.n_agvs=3"])
     params = SimulationParameters(
         use_case="minislap", use_case_n_partitions=1,
-        use_case_partition_to_use=0, n_agvs=2, generate_orders=False,
+        use_case_partition_to_use=0, n_agvs=3, generate_orders=False,
         verbose=False, resetting=False,
         initial_pallets_storage_strategy=ConstantTimeGreedyPolicy(),
         pure_lanes=True, n_levels=3, agv_speed=2, unit_distance=1.4,
         pallet_shift_penalty_factor=20, compute_feature_trackers=True,
         charging_thresholds=list(cfg.task.task.charging_thresholds),
-        battery_capacity=10,
+        battery_capacity=52,
     )
     env = get_env(params, log_frequency=1000, nr_zones=3, log_dir="./logs",
                   logfile_name="test", reward_setting=cfg.task.task.reward_setting,
                   state_converter=True, cfg=cfg)
     env.reset()
-    assert env.core_env.decision_mode == "charging"
+    assert env.core_env.decision_mode == "charging_check"
     obs, reward, done, trunc, info = env.step(1)
-    assert reward != 0, f"trainer get_env produced 0 reward (decision_mode mismatch)"
+    assert reward != 0, f"trainer get_env produced 0 reward"
 
 
 def test_reward_nonzero_across_multiple_steps():
-    """Over multiple charging decisions, at least some must be non-zero."""
-    env = _make_rl_env(reward_setting=6, decision_mode="charging")
+    """Over multiple charging_check decisions, at least some must be non-zero."""
+    env = _make_rl_env(reward_setting=6, decision_mode="charging_check")
     env.reset()
     nonzero = 0
     for _ in range(10):
-        obs, reward, done, trunc, info = env.step(2)
+        obs, reward, done, trunc, info = env.step(1)
         if reward != 0:
             nonzero += 1
         if done:
@@ -126,7 +124,7 @@ def test_reward_nonzero_across_multiple_steps():
 def test_agv_id_zero_not_treated_as_none():
     """AGV ID 0 is a valid AGV. f_get_agv_id must return 0/n_agvs, not 0
     (which is indistinguishable from 'no AGV')."""
-    env = _make_rl_env(decision_mode="charging")
+    env = _make_rl_env(decision_mode="charging_check")
     env.reset()
     s = env.core_env.state
     if s.current_agv == 0:
@@ -138,7 +136,7 @@ def test_agv_id_zero_not_treated_as_none():
 def test_curr_agv_battery_zero_not_treated_as_none():
     """f_get_curr_agv_battery must handle agv_id=0 correctly (same as other
     AGVs). The 'if not agv_id' pattern treats 0 as falsy."""
-    env = _make_rl_env(decision_mode="charging")
+    env = _make_rl_env(decision_mode="charging_check")
     env.reset()
     s = env.core_env.state
     if s.current_agv == 0:
@@ -156,17 +154,15 @@ def test_dist_to_cs_stationary():
     """f_get_dist_to_cs must return the same value for the same physical
     state regardless of history. Previously used a running max as
     denominator (non-stationary); now uses router.max_distance (fixed)."""
-    env = _make_rl_env(decision_mode="charging")
+    env = _make_rl_env(decision_mode="charging_check")
     env.reset()
     s = env.core_env.state
     oc = env._SlapEnv__output_converter
     d1 = oc.f_get_dist_to_cs(s)
-    # Run a few steps to change any internal state
     for _ in range(5):
-        env.step(4)
+        env.step(1)
     s2 = env.core_env.state
     d2 = oc.f_get_dist_to_cs(s2)
-    # Feature is now normalized by a fixed max_distance, not a running max
     assert 0 <= d1 <= 1, f"dist_to_cs out of [0,1]: {d1}"
     assert 0 <= d2 <= 1, f"dist_to_cs out of [0,1]: {d2}"
 
@@ -174,14 +170,13 @@ def test_dist_to_cs_stationary():
 def test_queue_len_charging_station_stationary():
     """f_get_queue_len_charging_station must be stationary (fixed
     denominator, not a running max)."""
-    env = _make_rl_env(decision_mode="charging")
+    env = _make_rl_env(decision_mode="charging_check")
     env.reset()
     s = env.core_env.state
     oc = env._SlapEnv__output_converter
     q1 = oc.f_get_queue_len_charging_station(s)
-    # Run a few steps
     for _ in range(5):
-        env.step(4)
+        env.step(1)
     s2 = env.core_env.state
     q2 = oc.f_get_queue_len_charging_station(s2)
     assert 0 <= q1 <= 1, f"queue_len out of [0,1]: {q1}"
@@ -196,7 +191,7 @@ def test_n_working_agvs_uses_n_charging_agvs():
     """f_get_n_working_agvs must partition n_agvs correctly:
     n_busy + n_free + n_charging == n_agvs. Using get_n_depleted_agvs()
     instead of n_charging_agvs can cause a mismatch."""
-    env = _make_rl_env(decision_mode="charging")
+    env = _make_rl_env(decision_mode="charging_check")
     env.reset()
     s = env.core_env.state
     agvm = s.agv_manager
@@ -204,12 +199,9 @@ def test_n_working_agvs_uses_n_charging_agvs():
     n_busy = agvm.get_n_busy_agvs()
     n_free = agvm.n_free_agvs
     n_charging = agvm.n_charging_agvs
-    n_depleted = agvm.get_n_depleted_agvs()
     n_agvs = agvm.n_agvs
-    # The feature must be consistent with the actual partition
     result = oc.f_get_n_working_agvs(s)
     assert result == n_busy / n_agvs, f"n_working={result}, expected {n_busy}/{n_agvs}"
-    # And the partition must sum correctly
     assert n_busy + n_free + n_charging == n_agvs, \
         f"partition: {n_busy}+{n_free}+{n_charging} != {n_agvs}"
 
@@ -223,19 +215,17 @@ def test_reward_computed_from_same_state_as_observation():
     same simulation state (the state at the next agent decision point).
     If the reward is computed before autoplay but the observation after,
     the agent cannot learn a consistent value function."""
-    env = _make_rl_env(reward_setting=6, decision_mode="charging")
+    env = _make_rl_env(reward_setting=6, decision_mode="charging_check")
     env.reset()
-    obs, reward, done, trunc, info = env.step(2)
+    obs, reward, done, trunc, info = env.step(1)
     if done:
         pytest.skip("episode ended too soon")
-    # The returned obs must match modify_state(current_state)
     s = env.core_env.state
     obs_recomputed = env._SlapEnv__output_converter.modify_state(s)
     assert np.allclose(obs, obs_recomputed), \
         "observation does not match current state (temporal mismatch)"
-    # The reward must also be recomputable from the same state
     reward_recomputed = env._SlapEnv__output_converter.calculate_reward(
-        s, 2, env.get_legal_actions(), env.core_env.decision_mode,
+        s, 1, env.get_legal_actions(), env.core_env.decision_mode,
         agv_id=s.current_agv)
     assert reward == reward_recomputed, \
         f"reward {reward} != recomputed {reward_recomputed} from same state"
