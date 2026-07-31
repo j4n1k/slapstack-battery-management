@@ -131,31 +131,20 @@ class SlapEnv(gym.Env):
             if self.autoplay() and not done:
                 state, reward, done = self.__skip_fixed_decisions(done)
             return state, None, done, False, {}
-        legal_actions = self.get_legal_actions()
-        state_repr = self.__output_converter.modify_state(self.__core.state)
-        reward = self.__output_converter.calculate_reward(self.__core.state, action, legal_actions,
-                                                          decision_mode, agv_id=state.current_agv)
-        self.last_reward = reward
-        # if self.__output_converter.reward_setting == 0:
-        if done:
-            reward = - state.trackers.average_service_time
-        # self.__update_strategies(direct_action)
+        # Save the decision context (what the agent acted on)
+        original_decision_mode = decision_mode
+        original_agv_id = state.current_agv
+        # Autoplay fixed decisions to reach the next agent decision point
         if self.autoplay() and not done:
-            # state_repr, reward, done = self.__skip_fixed_decisions(done)
-            state_repr, _, done = self.__skip_fixed_decisions(done)
-        # if (self.core_env.state.trackers.n_queued_delivery_orders > 240
-        #         or self.core_env.state.trackers.n_queued_retrieval_orders > 330):
-        #     done = True
-        #     reward = - len(self.core_env.state.incomplete_orders)
-        # if self.core_env.events.all_orders_complete():
-            # if - state.trackers.average_service_time > self.__output_converter.kpi_last_episode:
-            #     reward = 10
-            # elif - state.trackers.average_service_time < self.__output_converter.kpi_last_episode:
-            #     reward = -10
-            # else:
-            #     reward = 0
-            # self.__output_converter.kpi_last_episode = - state.trackers.average_service_time
-            # reward = - state.trackers.average_service_time
+            _, _, done = self.__skip_fixed_decisions(done)
+        # Compute observation AND reward from the same post-autoplay state
+        # (temporal alignment: r_t and s_{t+1} must come from the same state)
+        state_repr = self.__output_converter.modify_state(self.__core.state)
+        legal_actions = self.get_legal_actions()
+        reward = self.__output_converter.calculate_reward(
+            self.__core.state, action, legal_actions,
+            original_decision_mode, agv_id=original_agv_id)
+        self.last_reward = reward
         return state_repr, reward, done, False, {}
 
     def test_sameSKU(self):

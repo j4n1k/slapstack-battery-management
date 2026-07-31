@@ -403,14 +403,8 @@ class FeatureConverterCharging(OutputConverter):
     def f_get_n_working_agvs(state: State):
         n_busy = state.agv_manager.get_n_busy_agvs()
         n_free = state.agv_manager.n_free_agvs
-        n_charging = state.agv_manager.get_n_depleted_agvs()
+        n_charging = state.agv_manager.n_charging_agvs
         n_agvs = state.agv_manager.n_agvs
-        try:
-
-            assert (n_busy + n_free + n_charging == n_agvs)
-        except:
-            print(f"Missmatch: busy: {n_busy}, free: {n_free}, "
-                  f"charging: {n_charging}, sum: {n_busy + n_free + n_charging}")
         return n_busy / n_agvs
 
     @staticmethod
@@ -460,30 +454,16 @@ class FeatureConverterCharging(OutputConverter):
     @staticmethod
     def f_get_agv_id(state: State):
         agv_id = state.current_agv
-        if not agv_id:
+        if agv_id is None:
             return 0
         else:
             return state.current_agv / len(state.agv_manager.agv_index)
 
-    def f_get_dist_to_cs(self, state: State):
-        # agv_id = state.current_agv
-        # if agv_id == None:
-        #     return 0
-        # agv = state.agv_manager.agv_index[agv_id]
-        # agv_position = agv.position
-        # min_distance = inf
-        # for cs_position in state.agv_manager.charging_stations:
-        #     d = state.agv_manager.router.get_distance(
-        #         agv_position,
-        #         (cs_position[0], cs_position[1])
-        #     )
-        #     if d < min_distance:
-        #         min_distance = d
-        # return min_distance / state.agv_manager.router.max_distance
+    @staticmethod
+    def f_get_dist_to_cs(state: State):
         agv_id = state.current_agv
         if agv_id is None:
             return 0
-
         agv = state.agv_manager.agv_index[agv_id]
         agv_position = agv.position
         min_distance = inf
@@ -494,14 +474,9 @@ class FeatureConverterCharging(OutputConverter):
             )
             if d < min_distance:
                 min_distance = d
-
-        # Update max_distance_seen if we see a larger value
-        if min_distance > self.max_distance_seen:
-            self.max_distance_seen = min_distance
-
-        # Normalize by max distance seen so far
-        if self.max_distance_seen > 0:
-            return min_distance / self.max_distance_seen
+        max_distance = state.agv_manager.router.max_distance
+        if max_distance > 0:
+            return min_distance / max_distance
         return 0.0
 
 
@@ -681,18 +656,15 @@ class FeatureConverterCharging(OutputConverter):
         else:
             return 0
 
-    def f_get_queue_len_charging_station(self, state: State):
+    @staticmethod
+    def f_get_queue_len_charging_station(state: State):
         agvm = state.agv_manager
         queue_per_station = {cs: 0 for cs in range(agvm.n_charging_stations)}
         for cs in agvm.booked_charging_stations.keys():
             queue_per_station[cs] = len(agvm.booked_charging_stations[cs])
-        if np.average(list(queue_per_station.values())) > self.max_queue_len:
-            self.max_queue_len = np.average(list(queue_per_station.values()))
-        if self.max_queue_len == 0:
-            return 0
-        else:
-            return np.average(list(
-                queue_per_station.values())) / self.max_queue_len
+        avg_queue = np.average(list(queue_per_station.values()))
+        denom = max(1, agvm.n_agvs)
+        return avg_queue / denom
 
     def f_get_queue_len_retrieval_orders(self, state: State):
         n_ret = state.trackers.n_queued_retrieval_orders
@@ -793,29 +765,29 @@ class FeatureConverterCharging(OutputConverter):
     @staticmethod
     def f_get_util_since_last_charge(state: State):
         agv_id = state.current_agv
-        if not agv_id:
+        if agv_id is None:
             return 0
         else:
             agv = state.agv_manager.agv_index[agv_id]
-            return agv.util_since_last_charge #/ state.time if state.time > 0 else 0
+            return agv.util_since_last_charge
 
 
     @staticmethod
     def f_get_orders_since_last_charge(state: State):
         agv_id = state.current_agv
-        if not agv_id:
+        if agv_id is None:
             return 0
         else:
             agv = state.agv_manager.agv_index[agv_id]
             if len(state.trackers.finished_orders) == 0:
                 return 0
             else:
-                return agv.orders_since_last_charge # / len(state.trackers.finished_orders)
+                return agv.orders_since_last_charge
 
     @staticmethod
     def f_get_throughput_since_last_charge(state: State):
         agv_id = state.current_agv
-        if not agv_id:
+        if agv_id is None:
             return 0
         else:
             agv = state.agv_manager.agv_index[agv_id]

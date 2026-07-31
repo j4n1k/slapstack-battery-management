@@ -38,10 +38,11 @@ def get_env(sim_parameters: SimulationParameters,
     if state_converter:
         action_converters = [BatchFIFO(),
                              ClosestOpenLocation(very_greedy=False),
-                             FixedChargePolicy(100)
+                             FixedChargePolicy(100),
+                             LowTHChargePolicy(20),
                              ]
         feature_list = cfg.experiment.feature_list
-        decision_mode = "charging_check"
+        decision_mode = "charging"
         return SlapEnv(
             sim_parameters, seeds, partitions,
             logger=ExperimentLogger(
