@@ -8,7 +8,7 @@ from copy import deepcopy
 import pandas as pd
 import numpy as np
 
-from experiment_commons import ExperimentLogger, LoopControl
+from experiments.slap_comparison.experiment_commons import ExperimentLogger, LoopControl
 from slapstack import SlapEnv
 from slapstack.helpers import parallelize_heterogeneously
 from slapstack.interface_templates import SimulationParameters

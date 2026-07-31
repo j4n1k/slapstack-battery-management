@@ -9,7 +9,7 @@ from copy import deepcopy
 import pandas as pd
 import numpy as np
 
-from experiment_commons import ExperimentLogger, LoopControl, get_partitions_path, delete_partitions_data
+from experiments.slap_comparison.experiment_commons import ExperimentLogger, LoopControl, get_partitions_path, delete_partitions_data
 from slapstack import SlapEnv
 from slapstack.helpers import parallelize_heterogeneously
 from slapstack.interface_templates import SimulationParameters
