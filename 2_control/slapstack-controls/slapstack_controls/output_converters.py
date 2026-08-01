@@ -361,6 +361,31 @@ class FeatureConverterCharging(OutputConverter):
         self.trend_window = 6000
         self.normalizer = RewardNormalizer()
         self.sliding_normalizer = SlidingRewardNormalizer()
+        self.last_potential = 0.0
+        self.gamma = 0.99
+
+    def _compute_potential(self, state: State) -> float:
+        """Potential function for reward shaping (reward_setting=7).
+
+        Φ(s) = w_avail * fleet_availability
+             + w_batt  * battery_safety
+             - w_queue * queue_pressure
+
+        Captures "how good is the fleet state right now" without
+        biasing the optimal policy (potential-based shaping theorem,
+        Ng et al. 1999)."""
+        agvm = state.agv_manager
+        n_agvs = agvm.n_agvs
+        n_available = agvm.n_free_agvs + agvm.get_n_busy_agvs()
+        fleet_availability = n_available / n_agvs if n_agvs > 0 else 0
+        avg_batt_working = agvm.get_average_agv_battery_working()
+        battery_safety = min(1.0, max(0.0, avg_batt_working / 40.0))
+        total_queue = (state.trackers.n_queued_delivery_orders +
+                       state.trackers.n_queued_retrieval_orders)
+        queue_pressure = min(1.0, total_queue / (n_agvs * 50))
+        return (1.0 * fleet_availability
+                + 0.5 * battery_safety
+                - 0.5 * queue_pressure)
 
     def init_fill_level_per_lane(self, state: State):
         lt: LocationTrackers = state.location_manager.location_trackers
@@ -931,6 +956,7 @@ class FeatureConverterCharging(OutputConverter):
         self.running_avg = 0
         self.rewards = []
         self.util_last_step = 0
+        self.last_potential = 0.0
         # self.service_time_history = []
         # self.normalizer = RewardNormalizer()
 
@@ -981,6 +1007,54 @@ class FeatureConverterCharging(OutputConverter):
                     state.last_no_amr_penalty = -1
                     reward -= 1
                 return - (total_queue/ 350) + reward
+
+            elif self.reward_setting == 5:
+                # n_free_amr = state.agv_manager.get_n_free_agvs()
+                reward = 0
+                total_queue = state.trackers.n_queued_delivery_orders + state.trackers.n_queued_retrieval_orders
+                if action == 0 and total_queue > 0:
+                    reward += 1
+                elif action > 0 and state.agv_manager.n_free_agvs == 0:
+                    reward -= 1
+                return (state.agv_manager.get_n_free_agvs() / state.agv_manager.n_agvs) + reward #* 0.001
+                # return
+
+            elif self.reward_setting == 6:
+                reward = (state.agv_manager.get_n_free_agvs() / state.agv_manager.n_agvs)
+
+                if self.f_get_avg_battery_working(state) < 0.5:
+                    reward -= 1
+
+                if self.f_get_avg_battery_working(state) > 0.8:
+                    reward -= 1
+
+                if state.agv_manager.n_charging_agvs > 8:
+                    reward -= 1
+                # reward = len(state.trackers.finished_orders) / state.params.n_orders
+                # reward = 0
+
+                # if action == 0:
+                #     reward = 1
+                # if action == 1:
+                #     reward = -1
+
+                if action == 0 and state.agv_manager.agv_index[state.current_agv].battery < 20:
+                    reward -= 1
+                # curr_agv = state.agv_manager.agv_index[state.current_agv]
+                # if curr_agv.battery > 0.2 and action > 0:
+                #     reward -= 1
+                # elif curr_agv.battery < 0.2 and action == 1:
+                #     reward += 1
+                #
+                # if action == 0:
+                #     reward += 1
+                return reward
+
+            elif self.reward_setting == 7:
+                potential = self._compute_potential(state)
+                shaped = self.gamma * potential - self.last_potential
+                self.last_potential = potential
+                return shaped
 
         else:
             return 0

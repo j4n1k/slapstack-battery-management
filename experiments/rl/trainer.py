@@ -347,10 +347,11 @@ def main(cfg: DictConfig):
                             verbose=2,
                             tensorboard_log=cfg.experiment.log_dir,
                             device="cpu",
-                            n_steps=512,
-                            batch_size=512,
-                            n_epochs=1,
-                            policy_kwargs=dict(net_arch=[64, 64]),
+                            n_steps=4096,
+                            batch_size=256,
+                            n_epochs=4,
+                            ent_coef=0.01,
+                            policy_kwargs=dict(net_arch=[128, 128]),
                             )
     elif cfg.model.agent.name == "BasePPO":
         model = PPO(

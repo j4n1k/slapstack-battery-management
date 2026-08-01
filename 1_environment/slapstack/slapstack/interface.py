@@ -144,6 +144,9 @@ class SlapEnv(gym.Env):
         reward = self.__output_converter.calculate_reward(
             self.__core.state, action, legal_actions,
             original_decision_mode, agv_id=original_agv_id)
+        if done and hasattr(self.__output_converter, 'reward_setting') and \
+                self.__output_converter.reward_setting == 7:
+            reward += -self.__core.state.trackers.average_service_time / 3600
         self.last_reward = reward
         return state_repr, reward, done, False, {}
 
