@@ -47,6 +47,7 @@ class RouteManager:
         self.max_distance = np.argwhere(self.distance_matrix != np.inf).max()
         self.speed = speed
         self.unit_distance = unit_distance
+        self._dist_cache = {}
 
     @staticmethod
     def __get_adjacency(im: np.ndarray):
@@ -106,8 +107,47 @@ class RouteManager:
     def get_ap_distance(self, tile):
         return self.lane_manager.tile_access_points[tile].distance
 
+    # def get_distance(self, src, tgt):
+    #     return Route(self, src, tgt, distance_only=True).distance
+
     def get_distance(self, src, tgt):
-        return Route(self, src, tgt, distance_only=True).distance
+        src_t = tuple(src)
+        tgt_t = tuple(tgt)
+        key = (src_t, tgt_t)
+        cached = self._dist_cache.get(key)
+        if cached is not None:
+            return cached
+
+        stap = self.lane_manager.tile_access_points
+        src_in = src_t in stap
+        tgt_in = tgt_t in stap
+
+        if src_in and tgt_in:
+            ap_s = stap[src_t].position
+            ap_e = stap[tgt_t].position
+            if ap_s != ap_e:
+                d = (self.distance_matrix[ravel2(ap_s, self.dims),
+                ravel2(ap_e, self.dims)]
+                     + stap[src_t].distance
+                     + stap[tgt_t].distance)
+            else:
+                d = np.hypot(src_t[0] - tgt_t[0], src_t[0] - tgt_t[0])
+        elif src_in:
+            ap_s = stap[src_t].position
+            d = (self.distance_matrix[ravel2(ap_s, self.dims),
+            ravel2(tgt_t, self.dims)]
+                 + stap[src_t].distance)
+        elif tgt_in:
+            ap_e = stap[tgt_t].position
+            d = (self.distance_matrix[ravel2(src_t, self.dims),
+            ravel2(ap_e, self.dims)]
+                 + stap[tgt_t].distance)
+        else:
+            d = self.distance_matrix[ravel2(src_t, self.dims),
+            ravel2(tgt_t, self.dims)]
+
+        self._dist_cache[key] = d
+        return d
 
     def get_neirest_neighbor(self):
         pass

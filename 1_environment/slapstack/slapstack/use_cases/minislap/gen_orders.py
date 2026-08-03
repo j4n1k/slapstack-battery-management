@@ -143,10 +143,8 @@ def create_retrieval_order(sku_counts: dict, i: int, sim_time: int,
     """get random feasible sku, create retrieval order, push to running
     event heap, and update sku_counts dictionary
     """
-    possible_skus = [sku for sku in range(1, n_SKUs + 1)]
-    for j in possible_skus[:]:  # Create a copy to iterate over
-        if sku_counts[j] == 0:
-            possible_skus.remove(j)
+    possible_skus = [sku for sku in range(1, n_SKUs + 1)
+                     if sku_counts[sku] > 0]
     sku = rng.choice(possible_skus)
     sku_counts[sku] -= 1
     # Convert all numpy integers to Python integers
@@ -207,7 +205,7 @@ def create_orders_from_distribution(n_sinks: int, n_sources: int, n_SKUs: int, n
 orders = create_orders_from_distribution(
     n_sinks=2,
     n_sources=2,
-    n_orders=300,
+    n_orders=3000,
     n_SKUs=4,
     n_storage_locs=64,
     desired_fill_level=0.75

@@ -1,9 +1,12 @@
 import time
+from collections import deque
 from copy import deepcopy
 from typing import Tuple, List, Any, Union
 
 import gymnasium as gym
 import numpy as np
+from line_profiler import profile
+
 from slapstack.core_events import (Retrieval, RetrievalFirstLeg,
                                    DeliverySecondLeg, Travel, Delivery, Event,
                                    DeliveryFirstLeg, RetrievalSecondLeg, Charging, ChargingFirstLeg, Order, Relocation,
@@ -124,6 +127,37 @@ class SlapCore(gym.Env):
         self.logger.log_data = []
         assert not self.logger.log_data
 
+    def _reinit_state(self):
+        """Reset mutable state, reusing static infrastructure (RouteManager).
+
+        This replaces ``self.__init__(self.inpt, self.logger)`` in
+        :meth:`reset` to avoid rebuilding the RouteManager (Floyd-Warshall /
+        ``.npy`` cache load) on every reset — the dominant cost (~185 ms for
+        crossstacks_bm).  The RouteManager only depends on the layout, which
+        does not change between resets of the same use case.
+        """
+        saved_routing = None
+        if hasattr(self, 'state') and self.state is not None:
+            saved_routing = self.state.routing
+        self.interrupt_data = []
+        self.interrupt_charging_mode = self.inpt.params.interrupt_charging_mode
+        self.charge_during_breaks = self.inpt.params.charge_during_breaks
+        self.rng = None
+        self.set_seed(self.inpt.seed)
+        self.events = EventManager()
+        self.state = State(self.inpt.params, self.events, self.rng,
+                           route_manager=saved_routing)
+        self.orders = SlapOrders(self.inpt.params,
+                                 self.state.get_n_storage_locations())
+        self.resetting = self.inpt.params.resetting
+        self.verbose = self.inpt.params.verbose
+        self.SKU_counts = {i: 0 for i in range(1, self.orders.n_SKUs + 1)}
+        self.previous_event = None
+        self.decision_mode = "delivery"
+        self.legal_actions = None
+        self.logger.set_state(self.state)
+        self.logger.log_data = []
+
     # def __init_legal_actions(self):
     #     sc = self.state.sc
     #     ual = sc.get_unassigned_open_storage_locations()
@@ -235,10 +269,8 @@ class SlapCore(gym.Env):
         """
         # if there are no pallets for a specific SKU available,
         # do not make a retrieval order for it
-        possible_skus = [sku for sku in range(1, self.orders.n_SKUs + 1)]
-        for j in possible_skus:
-            if sku_counts[j] == 0:
-                possible_skus.remove(j)
+        possible_skus = [sku for sku in range(1, self.orders.n_SKUs + 1)
+                         if sku_counts[sku] > 0]
         sku = SlapCore.rng.choice(possible_skus)
         self.events.add_future_event(
             Retrieval(sim_time, sku, i, self.verbose, sink))
@@ -257,7 +289,7 @@ class SlapCore(gym.Env):
         step_no_action() so that the steps that don't require actions are
         executed and environment is ready to accept an action afterwards"""
         self.print("~" * 150 + "\n" + "reset\n" + "~" * 150)
-        self.__init__(self.inpt, self.logger)
+        self._reinit_state()
         self._assert_orders()
         self.inpt.params.select_partition(self.partition)
         self.orders = SlapOrders(self.inpt.params, self.state.get_n_storage_locations())
@@ -355,7 +387,7 @@ class SlapCore(gym.Env):
         if self.state.agv_manager.charge_in_break_started:
             if self.state.time >= self.state.agv_manager.time_of_next_main_event:
                 self.state.agv_manager.charge_in_break_started = False
-        if not e.all_orders_complete():
+        if not e.all_orders_complete() or self.state.trackers.n_active_orders > 0:
             # update legal actions for next step()
             self.legal_actions = self.get_legal_actions()
             self.print("legal actions for " + self.decision_mode +
@@ -425,7 +457,7 @@ class SlapCore(gym.Env):
         else:
             return False
 
-    # @profile
+    @profile
     def handle_event_and_update_env(self, next_event: Event) -> bool:
         """
         This function takes care of the bookkeeping, from handling an event -
@@ -451,8 +483,11 @@ class SlapCore(gym.Env):
             # noinspection PyTypeChecker
             next_event: Travel
             self.events.remove_travel_event(next_event)
-        self.print("current time: " + str(next_event.time))
-        self.print("popped event: " + str(next_event))
+        if self.verbose:
+            self.print("current time: " + str(next_event.time))
+            self.print("popped event: " + str(next_event))
+        old_state_time = self.state.time
+        n_active_before = self.state.trackers.n_active_orders
         elapsed_time = round(next_event.time -
                              self.state.time, 2)
         self.state.trackers.update_time(elapsed_time)
@@ -469,12 +504,17 @@ class SlapCore(gym.Env):
                 next_event.handle(self.state, self)
         else:
             event_queueing_info: EventHandleInfo = next_event.handle(self.state)
+        delta_state_time = self.state.time - old_state_time
+        if delta_state_time > 0:
+            self.state.trackers.flow_time_area += \
+                n_active_before * delta_state_time
         self.events.add_current_events(event_queueing_info, self.state)
         self.update_prev_event_and_curr_order(
             next_event, event_queueing_info.queued_retrieval_order_to_add)
-        self.print(self.state)
-        self.print("SKU counts: " + str(self.SKU_counts))
+
         if self.verbose:
+            self.print(self.state)
+            self.print("SKU counts: " + str(self.SKU_counts))
             self.print_any_events()
         self.state.n_silent_steps += 1
         self.logger.log_state()
@@ -524,17 +564,29 @@ class SlapCore(gym.Env):
         if hasattr(self.previous_event, "agv_id"):
             self.state.previous_agv = self.previous_event.agv_id
         done_prematurely = self.step_no_action()
+        # sc, e = self.state.location_manager, self.events
+        # free_agvs = sum([v for _, v in sc.free_agv_positions.items()])
+        # charging_agvs =
+        # if free_agvs == 0:
+        # for agv_id in self.state.agv_manager.agv_index:
+        #     agv = self.state.agv_manager.agv_index[agv_id]
+        #     if agv.battery < 20:
+        #         done_prematurely = True
+        #         print("Hit true")
+        t = self.state.trackers
+        # if (self.state.trackers.average_service_time > 1800 or
+        #     t.n_queued_delivery_orders > 627
+        #         or t.n_queued_retrieval_orders > 693):
+        # if self.state.trackers.average_service_time > 2000:
+        #     done_prematurely = True
+
         if hasattr(self.previous_event, "agv_id"):
             self.state.current_agv = self.previous_event.agv_id
         return self.__has_ended(done_prematurely)
 
     def __has_ended(self, done_prematurely: bool) -> (State, bool):
-        # sc, e = self.state.location_manager, self.events
-        # free_agvs = sum([v for _, v in sc.free_agv_positions.items()])
-        # busy_agvs = len(self.events.current_travel)
-        # sc.n_visible_agvs = free_agvs + busy_agvs
-        # assert sc.n_visible_agvs == sc.n_agvs - 1
-        if self.events.all_orders_complete():
+        if (self.events.all_orders_complete()
+                and self.state.trackers.n_active_orders == 0):
             self.state.done = True
             print(f"Avg ST: {self.state.trackers.average_service_time}")
             return self.state, True  # sim done
@@ -681,7 +733,7 @@ class SlapCore(gym.Env):
             to_add = depleted_unitl_cs / self.state.agv_manager.charging_rate
             ChargingFirstLeg.charging_nr += 1
             dummy_charging_order = Order(
-                -np.infty, -999, ChargingFirstLeg.charging_nr * -1, -999, False)
+                -np.inf, -999, ChargingFirstLeg.charging_nr * -1, -999, False)
             fixed_charging_duration = None
             if action > 1:
                 fixed_charging_duration = action + to_add
@@ -744,7 +796,8 @@ class SlapCore(gym.Env):
                     and not queued_retrieval_order_to_add):
                 self.previous_event = this_event
                 self.SKU_counts[this_event.SKU] -= 1
-                self.print("SKU counts: " + str(self.SKU_counts))
+                if self.verbose:
+                    self.print("SKU counts: " + str(self.SKU_counts))
         if isinstance(this_event, ChargingFirstLeg):  #and this_event.charging (Wozu war das?)
             assert this_event.charging
             self.decision_mode = "charging"
@@ -770,7 +823,8 @@ class SlapCore(gym.Env):
         if (self.events.current_travel
                 and elapsed_time > 0
                 and self.state.params.update_partial_paths):
-            self.print("simulating travel events by " + str(elapsed_time))
+            if self.verbose:
+                self.print("simulating travel events by " + str(elapsed_time))
             self.simulate_travel_events(elapsed_time)
 
     def print_any_events(self):
@@ -779,20 +833,26 @@ class SlapCore(gym.Env):
         """
         sc = self.state.location_manager
         if self.events.current_travel:
-            self.print("currently active travel events: ")
+            if self.verbose:
+                self.print("currently active travel events: ")
             for i in self.events.current_travel:
-                self.print("active: " + str(i))
+                if self.verbose:
+                    self.print("active: " + str(i))
         if self.events.n_queued_retrieval_orders():
-            self.print("currently queued retrieval orders: ")
+            if self.verbose:
+                self.print("currently queued retrieval orders: ")
             for i in self.events.queued_retrieval_orders.values():
                 for j in i:
-                    self.print("queued: " + str(j))
+                    if self.verbose:
+                        self.print("queued: " + str(j))
 
         if self.events.queued_delivery_orders:
-            self.print("currently queued delivery orders: ")
+            if self.verbose:
+                self.print("currently queued delivery orders: ")
             for i in self.events.queued_delivery_orders.values()():
                 for j in i:
-                    self.print("queued: " + str(j))
+                    if self.verbose:
+                        self.print("queued: " + str(j))
 
     def _add_initial_pallets(self):
         """ this function adds pallets/SKUs to the initial storage and arrival
@@ -820,7 +880,8 @@ class SlapCore(gym.Env):
                 for i in range(count):
                     SKU_choices.append(sku)
             self.SKU_counts = self.orders.initial_pallets_sku_counts
-        self.print("")
+        if self.verbose:
+            self.print("")
 
         # loop for each initial pallet, get sku number to add to storage matrix.
         # either random integer or by reading from sku choices.
@@ -833,7 +894,7 @@ class SlapCore(gym.Env):
         timestamp = np.float32(0)
         sc = self.state.location_manager
         for i in range(0, n_initial_pallets):
-            if i % 1000 == 0:
+            if i % 1000 == 0 and self.verbose:
                 print(time.time() - start)
                 print(f"[ {i} / {n_initial_pallets} ]")
             if not self.orders.read_sku_from_dict():
@@ -868,10 +929,11 @@ class SlapCore(gym.Env):
             self.state.update_s_t_b_matrices(
                 index, chosen_sku, timestamp, batch_id)
             sc.unlock_lane(index, [])
-        self.print(str(n_initial_pallets) + " initial pallets added")
-        self.print(self.SKU_counts)
-        self.print(self.state)
-        self.print("")
+        if self.verbose:
+            self.print(str(n_initial_pallets) + " initial pallets added")
+            self.print(self.SKU_counts)
+            self.print(self.state)
+            self.print("")
 
     def get_legal_actions(self) -> List[int]:
         """returns legal actions depending on what the current order is.
@@ -938,11 +1000,13 @@ class SlapCore(gym.Env):
         the updated routes are also used for tracking statistics.
         """
         for travel_event in self.events.current_travel:
-            self.print("before update: " + str(travel_event))
+            if self.verbose:
+                self.print("before update: " + str(travel_event))
             travel_event.partial_step_handle(self.state, elapsed_time)
-            self.print("after update: " + str(travel_event))
-
-        self.print("")
+            if self.verbose:
+                self.print("after update: " + str(travel_event))
+        if self.verbose:
+            self.print("")
 
     def create_orders_from_list(self):
         """takes a list of orders as an input and creates events from it
@@ -986,7 +1050,8 @@ class SlapCore(gym.Env):
                                  destination))
             order_number += 1
         self.events.order_times = [i.time for i in self.events.running]
-        self.print("")
+        if self.verbose:
+            self.print("")
 
     def print(self, string: Any):
         """this function can be used instead of the python default print(). It

@@ -41,7 +41,7 @@ params = SimulationParameters(
     # update_partial_paths=False,
     agv_forks=1,
     charging_thresholds=[40, 50, 60, 70, 80],
-    battery_capacity=52001000,
+    battery_capacity=52,
     # partition_by_day=True
 )
 

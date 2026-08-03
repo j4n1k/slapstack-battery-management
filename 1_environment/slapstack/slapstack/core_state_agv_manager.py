@@ -127,7 +127,8 @@ class AgvManager:
         self.router = router
         self.n_charging_stations = len(np.argwhere(self.router.s[:, :, 0]
                                                    == StorageKeys.CHARGING_STATION))
-        print(self.n_charging_stations)
+        if getattr(p, 'verbose', False):
+            print(self.n_charging_stations)
         self.agv_trackers = AGVTrackers(self)
         self.max_charging_time_frame = 14400  # 14400
         self.charge_in_break_started = False

@@ -363,6 +363,8 @@ class FeatureConverterCharging(OutputConverter):
         self.sliding_normalizer = SlidingRewardNormalizer()
         self.last_potential = 0.0
         self.gamma = 0.99
+        self.last_flow_time_area = 0.0
+        self.episode_order_count = 0
 
     def _compute_potential(self, state: State) -> float:
         """Potential function for reward shaping (reward_setting=7).
@@ -957,6 +959,8 @@ class FeatureConverterCharging(OutputConverter):
         self.rewards = []
         self.util_last_step = 0
         self.last_potential = 0.0
+        self.last_flow_time_area = 0.0
+        self.episode_order_count = 0
         # self.service_time_history = []
         # self.normalizer = RewardNormalizer()
 
@@ -1055,6 +1059,14 @@ class FeatureConverterCharging(OutputConverter):
                 shaped = self.gamma * potential - self.last_potential
                 self.last_potential = potential
                 return shaped
+
+            elif self.reward_setting == 8:
+                current_area = state.trackers.flow_time_area
+                delta_area = current_area - self.last_flow_time_area
+                self.last_flow_time_area = current_area
+                if self.episode_order_count == 0:
+                    self.episode_order_count = state.params.n_orders
+                return -delta_area / self.episode_order_count
 
         else:
             return 0

@@ -532,6 +532,12 @@ def delete_prec_dima(folder_path, use_case):
             print(f"Deleted: {file_path}")
         else:
             print(f"File not found: {file_path}")
+    root = Path(folder_path)
+    for pattern in [f'**/predecessors_{use_case}.npy', f'**/distance_matrix_{use_case}.npy']:
+        for p in root.glob(pattern):
+            if p.exists():
+                p.unlink()
+                print(f"Deleted: {p}")
 
 
 def delete_partitions_data(folder_path):

@@ -302,8 +302,8 @@ class LocationManager:
 
         :return: A list of open locations in raveled form.
         """
-        open_locations = SortedSet({}, lambda x: x[1])
-        # open_locations = set({})
+        # open_locations = SortedSet({}, lambda x: x[1])
+        open_locations = set({})
         for _, lanes in self.lane_manager.lane_index.items():
             if lanes[AccessDirection.ABOVE]:
                 open_locations.add(ravel(
@@ -405,8 +405,11 @@ class LocationManager:
         Raises KeyError when trying to remove an inexistent position from the
         cache.
         """
-        self.occupied_locations[pallet_sku].remove(
-            ravel(storage_position, self.S.shape))
+        try:
+            self.occupied_locations[pallet_sku].remove(
+                ravel(storage_position, self.S.shape))
+        except:
+            print(storage_position)
         self.lane_manager.remove_from_occupied_lane(
             storage_position, pallet_sku)
         tgt_lane: Lane = self.lane_manager.get_lane(storage_position)

@@ -4,7 +4,7 @@ from math import inf
 from os.path import join, abspath, sep
 from typing import Tuple, TYPE_CHECKING, Union, Dict, Set, List
 
-from numpy import genfromtxt
+import pandas as pd
 
 from slapstack.helpers import StorageKeys
 
@@ -229,6 +229,29 @@ class SimulationParameters:
         self.unit_distance = unit_distance
         self.shift_penalty = pallet_shift_penalty_factor
         self.compute_feature_trackers = compute_feature_trackers
+        self._partition_cache = {}
+
+    def _load_partition_data(self, partition_idx):
+        """Load (or return cached) partition data from disk.
+
+        Returns ``(use_case_partition, initial_pallets_sku_counts)``.
+        Caching avoids re-reading layout/orders/SKU JSON files on every
+        ``reset()`` — the data is deterministic for a given partition.
+        The returned ``initial_pallets_sku_counts`` is a fresh copy because
+        the simulation mutates it via ``SlapCore.SKU_counts``.
+        """
+        cache_key = partition_idx if partition_idx is not None else 0
+        if cache_key in self._partition_cache:
+            use_case, initial_pallets_sku_counts = self._partition_cache[
+                cache_key]
+            return use_case, initial_pallets_sku_counts.copy()
+        use_case = self.partition_use_case(
+            partition_idx=partition_idx, n_partitions=1)[0]
+        initial_pallets_sku_counts, _ = self.load_initial_skus(
+            partition_idx)
+        self._partition_cache[cache_key] = (
+            use_case, initial_pallets_sku_counts)
+        return use_case, initial_pallets_sku_counts.copy()
 
     def partition_use_case(self, n_partitions=40, partition_idx=None):
         """
@@ -495,7 +518,8 @@ class SimulationParameters:
         if self.use_case_n_partitions > 1:
             if not partition_idx:
                 partition_idx = self.use_case_partition_to_use
-        use_case = self.partition_use_case(partition_idx=partition_idx, n_partitions=1)[0]
+        use_case, initial_pallets_sku_counts = self._load_partition_data(
+            partition_idx)
         self.n_rows = use_case.layout.shape[0]
         self.n_columns = use_case.layout.shape[1]
         self.n_skus = len(use_case.distinct_skus)
@@ -503,8 +527,7 @@ class SimulationParameters:
         self.n_orders = len(use_case.order_list)
         self.order_list = use_case.order_list
         period = list(use_case.initial_skus.keys())[0]
-        # self.initial_pallets_sku_counts = use_case.initial_skus[period]  # self.order_list[0][-1] / p
-        self.initial_pallets_sku_counts, _ = self.load_initial_skus(partition_idx)
+        self.initial_pallets_sku_counts = initial_pallets_sku_counts
         self.n_sources = len(
             np.argwhere(use_case.layout == StorageKeys.SOURCE))
         self.n_sinks = len(np.argwhere(use_case.layout == StorageKeys.SINK))
@@ -539,14 +562,19 @@ class UseCasePartition:
 
     @staticmethod
     def get_layout(path: str):
-        data = genfromtxt(path, delimiter=',')
-        data = data.astype(int)
-        shape = data.shape
-        if data[0, 0] != -1:
-            data[0, 0] = -1
-            data = np.transpose(data)
+        df = pd.read_csv(path, header=None, delimiter=',')
+        data = df.to_numpy()
+        if np.isnan(data[:, -1]).all():
+            data = data[:, :-1]
+            data = np.nan_to_num(data, nan=-1).astype(int)
         else:
-            data = np.delete(data, shape[1] - 1, axis=1)
+            data = np.nan_to_num(data, nan=-1).astype(int)
+            last_col_all_border = np.all(data[:, -1] == -1)
+            last_row_all_border = np.all(data[-1, :] == -1)
+            if last_col_all_border and not last_row_all_border:
+                data = np.transpose(data)
+            elif last_col_all_border and last_row_all_border:
+                data = np.delete(data, data.shape[1] - 1, axis=1)
         return data
 
     def add_order(self, order: Tuple[str, int, int, int, int]):

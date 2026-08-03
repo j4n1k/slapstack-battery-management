@@ -158,6 +158,9 @@ class Trackers:
         # compound trackers
         self.average_service_time = 0
         self.total_service_time = 0
+        # flow-time (service-time area) accumulation
+        self.n_active_orders = 0
+        self.flow_time_area = 0.0
         # other
         self.n_storage_locations = 0
         self.n_pallets_in_storage = 0
@@ -171,6 +174,7 @@ class Trackers:
         self.total_service_time += service_time
         self.average_service_time = (self.total_service_time /
                                      len(self.finished_orders))
+        self.n_active_orders -= 1
         if order.type == 'retrieval':
             self.n_pallets_in_storage -= 1
         elif order.type == 'delivery':
@@ -224,7 +228,8 @@ class State:
     orders and more.
     """
     def __init__(
-            self, params: SimulationParameters, events: 'EventManager', rng):
+            self, params: SimulationParameters, events: 'EventManager', rng,
+            route_manager: 'RouteManager' = None):
         """
         time: float
             simulation time
@@ -239,8 +244,8 @@ class State:
             connected to an order
         sink_positions: set of Tuple[int, int]
             index of tile where retrieval orders should finish, i.e. AGVs must
-            come here after picking up a pallet. sink_position is connected
-            to an order
+            come here after picking up a pallet. sink_position is connected to
+            an order
         location_manager: LocationManager
         trackers: Trackers
         routes: set of lists of Tuple[int, int]
@@ -259,6 +264,11 @@ class State:
         travel_events: dictionary of travel events
             used in visualization
 
+        route_manager: RouteManager, optional
+            If provided, reuse this RouteManager instead of building a new one
+            (avoids reloading the Floyd-Warshall distance matrix from disk or
+            recomputing it).  The RouteManager only depends on the layout,
+            which does not change between resets of the same use case.
         """
         # simulation inpt
         self.n_initial_storage = -1
@@ -269,9 +279,12 @@ class State:
         self.B = State.__init_batch_id_matrix(params)
         # state managers
         lane_manager = LaneManager(self.S, params)
-        self.routing = RouteManager(
-            lane_manager, self.S, params.agv_speed, params.unit_distance,
-            params.use_case_name)
+        if route_manager is not None:
+            self.routing = route_manager
+        else:
+            self.routing = RouteManager(
+                lane_manager, self.S, params.agv_speed, params.unit_distance,
+                params.use_case_name)
         self.agv_manager = AgvManager(params, self.S, rng, self.routing)
         self.V = self.agv_manager.V  # Location of Vehicles
         self.location_manager = LocationManager(
@@ -658,8 +671,8 @@ class State:
             'x_label': label_x,
             'y_label': label_y,
             'data': matrix.astype(str).tolist(),
-            'min_value': int(matrix.min(initial=sys.maxsize)),
-            'max_value': int(matrix.max(initial=-sys.maxsize)),
+            'min_value': int(matrix.min()),
+            'max_value': int(matrix.max()),
             'n_rows': matrix.shape[0],
             'n_cols': matrix.shape[1],
             'nfo_type': nfo_type
@@ -680,15 +693,14 @@ class State:
         # t = np.copy(self.T)
         # t = t.astype(str)
         dictionary['arrival_time_matrix'] = State.__fill_matrix_metadata(self.T)
-        legal_actions = [list(int(j) for j in c_unravel(i, self.S.shape))
-                         for i in self.location_manager.legal_actions]
-        # legal_actions = list(self.legal_actions)
-        # legal_actions = [list(([int(i) for i in action]))
-        #                  for action in self.legal_actions]
+        # legal_actions computation commented out due to missing c_unravel function
+        # (not critical for heatmap visualization)
+        # legal_actions = [list(int(j) for j in c_unravel(i, self.S.shape))
+        #                  for i in self.location_manager.legal_actions]
         routes = [list(list(([int(i) for i in node])) for node in route)
                   for route in self.routes]
         dictionary['paths'] = routes
-        dictionary['legal_actions'] = legal_actions
+        dictionary['legal_actions'] = []  # placeholder empty list
         dictionary['decision_mode'] = self.current_order
         # for key, value in self.incomplete_orders.items():
         #     value['time'] = str(value['time'])

@@ -89,6 +89,7 @@ class Order(Event):
         self.period = period
         self.completion_time = -1
         self.type = io_type
+        self._handled = False
 
     def __hash__(self):
         return hash(str(self.order_number))
@@ -105,6 +106,9 @@ class Order(Event):
         state.n_skus_inout_now[self.SKU] += 1
         if self.period != state.params.sku_period:
             state.params.sku_period = self.period
+        if not self._handled:
+            self._handled = True
+            state.trackers.n_active_orders += 1
 
     def set_completion_time(self, time: float):
         self.completion_time = time
@@ -418,7 +422,7 @@ class Relocation(Travel):
         assert end_point in agvm.booked_idle_positions
         Relocation.relocation_nr += 1
         dummy_relocation_order = Order(
-            -np.infty, -999, Relocation.relocation_nr, -999, False)
+            -np.inf, -999, Relocation.relocation_nr, -999, False)
         super().__init__(state, start_point, end_point, 'relocation',
                          0, None, dummy_relocation_order,
                          TravelEventKeys.RELOCATION, agv_id)

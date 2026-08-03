@@ -207,9 +207,9 @@ class SlapEnv(gym.Env):
                 return [i for i in range(n_rs)]
 
     def reset(self, seed=None, options=None):
-        # self.__core = SlapCore(self.__env_input)
-        # seed cycling if seeds were passed
         self.last_potential = None
+        initial_batteries = options.get('initial_batteries') if options else None
+
         if ((bool(self.__seeds_remaining) or bool(self.__seeds_used)) or
                 (bool(self.__partitions_remaining) or bool(self.__partitions_used))):
             if len(self.__seeds_remaining) > 0:
@@ -221,7 +221,6 @@ class SlapEnv(gym.Env):
                 self.__seeds_used = [seed]
             if len(self.__partitions_remaining) > 0:
                 pt = self.__partitions_remaining.pop(0)
-                # self.__partitions_remaining.append(pt)
                 self.__partitions_used.append(pt)
             else:
                 self.__partitions_remaining = self.__partitions_used[1:]
@@ -230,10 +229,23 @@ class SlapEnv(gym.Env):
             self.__env_input = Input(self.__env_input.params, seed, pt)
         else:
             self.__env_input = Input(self.__env_input.params)
-        self.__core = SlapCore(self.__env_input, self.__core.logger)
+        self.__core.inpt = self.__env_input
+        self.__core.set_partition(self.__env_input.partition)
         self.__core.reset(None)
         if self.autoplay():
             self.__skip_fixed_decisions(False)
+
+        # Apply configurable initial battery levels (for curriculum learning)
+        if initial_batteries is not None:
+            am = self.__core.state.agv_manager
+            if isinstance(initial_batteries, (int, float)):
+                for agv in am.agv_index.values():
+                    agv.battery = float(initial_batteries)
+            else:
+                for i, agv in enumerate(sorted(am.agv_index.values(), key=lambda a: a.id)):
+                    if i < len(initial_batteries):
+                        agv.battery = float(initial_batteries[i])
+
         if self.__output_converter is not None:
             self.__output_converter.reset()
             return self.__output_converter.modify_state(

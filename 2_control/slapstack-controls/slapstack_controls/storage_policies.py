@@ -89,10 +89,13 @@ class ConstantTimeGreedyPolicy(StoragePolicy):
         super().__init__()
         self.name = 'constant_time_greedy'
 
-    def get_action(self, state: State, **kwargs):
-        open_locations = state.location_manager.get_open_locations()
-        for loc in open_locations:
-            return loc
+    # def get_action(self, state: State, **kwargs):
+    #     open_locations = state.location_manager.get_open_locations()
+    #     for loc in open_locations:
+    #         return loc
+    def get_action(self, state, **kwargs):
+        pool = state.location_manager.get_open_locations(state.current_sku)
+        return next(iter(pool))
 
 
 class DistanceBasedStrategy(StoragePolicy):
@@ -118,7 +121,7 @@ class DistanceBasedStrategy(StoragePolicy):
 
     @staticmethod
     def _get_closest(src, open_locations, state, offset=0):
-        shortest_distance = np.infty
+        shortest_distance = np.inf
         closest_tgt_loc = None
         for loc in open_locations:
             loc_tuple = unravel(loc, state.S.shape)
@@ -316,13 +319,16 @@ class BatchFIFO(RetrievalPolicy):
         :param state: The simulation state.
         :return: The location candidate.
         """
-        max_batch_arrival = -np.infty
-        target_loc_info = (None, -np.infty)
+        max_batch_arrival = -np.inf
+        target_loc_info = (None, -np.inf)
         for sku_location in sku_pos:
             # loc info
             loc = tuple(sku_location)
             batch_id = state.B[loc]
-            batch_arrival_time = state.location_manager.batch_arrivals[batch_id]
+            try:
+                batch_arrival_time = state.location_manager.batch_arrivals[batch_id]
+            except KeyError:
+                raise
             arrival_time = state.T[tuple(sku_location)]
             assert arrival_time != -1
             # decide if location is a candidate
@@ -536,7 +542,7 @@ class ClassBasedStorage(StoragePolicy):
                 return sink_location
         locations_in_zone = self.zones_by_location[zone_to_deliver]
         # action retrieval in a single loop over open locations ;)
-        iz_min_dist, ooz_min_dist = np.infty, np.infty
+        iz_min_dist, ooz_min_dist = np.inf, np.inf
         iz_action, ooz_action = None, None
         src = np.array(state.I_O_positions[state.current_source_sink])
         for location in open_locations:
@@ -567,7 +573,7 @@ class ClassBasedStorage(StoragePolicy):
             state: State, open_locations) -> Set[int]:
         sc: LocationManager = state.location_manager
         lane_wise_max_sku = 0
-        max_entropy = -np.infty
+        max_entropy = -np.inf
         highest_entropy_locations = set()
         other_max_sku_locations = set()
         no_sku_aisle_direction_locations = set()
