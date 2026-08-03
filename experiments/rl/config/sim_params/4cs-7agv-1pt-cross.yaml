@@ -22,5 +22,9 @@ sim_params:
   n_levels: 1
   door_to_door: True
   agv_forks: 1
+  generate_orders: true  # CRITICAL: Must be true for RL training to have learning signal
+  resetting: true
+  verbose: false
+  battery_capacity: 100
 
 

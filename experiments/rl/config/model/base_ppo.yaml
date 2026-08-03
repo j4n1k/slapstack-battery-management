@@ -1,4 +1,39 @@
 agent:
-  name: "BasePPO"
+  name: "PPO"
   model_params:
-    ent_coef: 0.1
+    # Learning rate: 3e-4 is good for PPO with moderate-sized networks
+    learning_rate: 3e-4
+    # n_steps must exceed typical episode length to capture terminal rewards
+    # CrossStacks: ~7200 steps/episode, WePaStacks: ~15000+ steps/episode
+    # Set to 16384 to ensure at least 1-2 full episodes per rollout
+    n_steps: 16384
+    batch_size: 256
+    n_epochs: 4
+    # ent_coef=0.01 balances exploration for sparse charging decisions
+    ent_coef: 0.01
+    # clip_range=0.2 is standard PPO
+    clip_range: 0.2
+    # Gradient clipping for stability with large batch updates
+    max_grad_norm: 0.5
+    # Use GAE with lambda=0.95 (standard)
+    gae_lambda: 0.95
+    # Discount factor matches gamma used in potential-based shaping
+    gamma: 0.99
+    # Policy network architecture
+    policy_kwargs:
+      net_arch: [128, 128]
+      # Use AdamW optimizer for better weight decay handling
+      optimizer_class: "Adamw"
+      optimizer_kwargs:
+        weight_decay: 1e-5
+        eps: 1e-5
+    # Observation normalization for stable training
+    normalize_obs: true
+    normalize_reward: false
+    # Logging and checkpointing
+    # Checkpoint every ~260K steps (16 model updates at n_steps=16384)
+    checkpoint_freq: 262144
+    # Log to tensorboard every 16K steps (every rollout)
+    log_interval: 16384
+    # Eval every 260K steps
+    eval_freq: 262144

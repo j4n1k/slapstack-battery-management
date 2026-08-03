@@ -1,7 +1,9 @@
 import hydra
 from omegaconf import DictConfig, OmegaConf
 import os
+import sys
 import time
+import math
 
 import pandas as pd
 import numpy as np
@@ -13,8 +15,17 @@ from sb3_contrib.common.wrappers import ActionMasker
 from stable_baselines3.common.callbacks import EvalCallback, CheckpointCallback
 from stable_baselines3 import DQN, SAC, PPO
 from sb3_contrib import MaskablePPO, RecurrentPPO
+from stable_baselines3.common.vec_env import VecMonitor, DummyVecEnv
+from stable_baselines3.common.env_util import make_vec_env
+from torch.optim import AdamW
 from torch.utils.tensorboard import SummaryWriter
 import wandb
+
+# Make repository root importable when running as a script
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 from experiments.rl.custom_callbacks import CustomWandbCallback, MaskableEvalCallback
 
 from experiments.slap_comparison.experiment_commons import (ExperimentLogger, LoopControl,
@@ -180,7 +191,8 @@ def run_episode(simulation_parameters: SimulationParameters,
 
 
 def run_evaluation(cfg, model, storage_strategy, state_converter=True):
-    writer = SummaryWriter(log_dir=cfg.experiment.log_dir)
+    BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    writer = SummaryWriter(log_dir=os.path.join(BASE_DIR, cfg.experiment.log_dir))
     e_partitions = cfg.evaluation.eval_partitions
     reward = 0
     for pt_idx in e_partitions:
@@ -206,7 +218,9 @@ def run_evaluation(cfg, model, storage_strategy, state_converter=True):
             charging_thresholds=list(cfg.task.task.charging_thresholds),
             charge_during_breaks=cfg.sim_params.charge_during_breaks,
             battery_capacity=cfg.sim_params.battery_capacity,
-            interrupt_charging_mode=cfg.sim_params.interrupt_charging_mode
+            interrupt_charging_mode=cfg.sim_params.interrupt_charging_mode,
+            door_to_door=cfg.sim_params.door_to_door,
+            material_handling_time=cfg.sim_params.material_handling_time
         )
 
         parametrization_failure, episode_results = run_episode(
@@ -245,6 +259,26 @@ def make_env(sim_params, log_frequency, nr_zones, logfile_name, log_dir, partiti
     return _init
 
 
+def _lr_schedule(initial_lr: float, total_timesteps: int,
+                 warmup_frac: float = 0.02):
+    """Linear warmup + cosine annealing LR schedule.
+
+    Warmups over the first ``warmup_frac`` of training, then anneals
+    following a cosine curve back to ~0 for stable convergence.
+    """
+    warmup_steps = int(total_timesteps * warmup_frac)
+
+    def schedule(progress: float) -> float:
+        if progress < warmup_frac:
+            # Linear warmup
+            return initial_lr * (progress / warmup_frac)
+        else:
+            # Cosine annealing
+            progress = (progress - warmup_frac) / (1.0 - warmup_frac)
+            return initial_lr * 0.5 * (1.0 + math.cos(math.pi * progress))
+    return schedule
+
+
 @hydra.main(config_path="./config", config_name="config")
 def main(cfg: DictConfig):
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -262,14 +296,16 @@ def main(cfg: DictConfig):
 
     n_cs_present = count_charging_stations(layout_present)
     if n_cs_present != cfg.sim_params.n_cs:
-        delete_prec_dima(BASE_DIR, cfg.sim_params.use_case)
+        delete_prec_dima(_REPO_ROOT, cfg.sim_params.use_case)
         use_case_base = cfg.sim_params.use_case.split("_")[0]
         layout_base = pd.read_csv(layout_path_base, header=None, delimiter=",")
+        n_cs_existing = count_charging_stations(layout_base)
+        n_cs_to_add = cfg.sim_params.n_cs - n_cs_existing
         layout_new = pd.DataFrame()
         if cfg.sim_params.use_case == "wepastacks_bm":
-            layout_new = gen_charging_stations(layout_base, cfg.sim_params.n_cs)
+            layout_new = gen_charging_stations(layout_base, n_cs_to_add)
         elif cfg.sim_params.use_case == "crossstacks_bm":
-            layout_new = gen_charging_stations_left(layout_base, cfg.sim_params.n_cs)
+            layout_new = gen_charging_stations_left(layout_base, n_cs_to_add)
         layout_new.to_csv(layout_path_present,
             header=None, index=False)
 
@@ -311,7 +347,9 @@ def main(cfg: DictConfig):
         charging_thresholds=th,
         charge_during_breaks=cfg.sim_params.charge_during_breaks,
         battery_capacity=cfg.sim_params.battery_capacity,
-        interrupt_charging_mode=cfg.sim_params.interrupt_charging_mode
+        interrupt_charging_mode=cfg.sim_params.interrupt_charging_mode,
+        door_to_door=cfg.sim_params.door_to_door,
+        material_handling_time=cfg.sim_params.material_handling_time
 
     )
 
@@ -338,20 +376,34 @@ def main(cfg: DictConfig):
     )
 
     # Create agent
+    mp = cfg.model.agent.model_params
     if cfg.model.agent.name == "PPO":
+        lr_schedule = _lr_schedule(mp.learning_rate, cfg.experiment.total_timesteps)
         env = ActionMasker(env, mask_fn)
         eval_env = ActionMasker(eval_env, mask_fn)
         model = MaskablePPO(
                             MaskableActorCriticPolicy,
                             env,
                             verbose=2,
-                            tensorboard_log=cfg.experiment.log_dir,
+                            tensorboard_log=os.path.join(BASE_DIR, cfg.experiment.log_dir),
                             device="cpu",
-                            n_steps=4096,
-                            batch_size=256,
-                            n_epochs=4,
-                            ent_coef=0.01,
-                            policy_kwargs=dict(net_arch=[128, 128]),
+                            learning_rate=lr_schedule,
+                            n_steps=mp.n_steps,
+                            batch_size=mp.batch_size,
+                            n_epochs=mp.n_epochs,
+                            ent_coef=mp.ent_coef,
+                            clip_range=mp.clip_range,
+                            max_grad_norm=mp.max_grad_norm,
+                            gae_lambda=mp.gae_lambda,
+                            gamma=mp.gamma,
+                            policy_kwargs=dict(
+                                net_arch=mp.policy_kwargs.net_arch,
+                                optimizer_class=AdamW,
+                                optimizer_kwargs=dict(
+                                    weight_decay=mp.policy_kwargs.optimizer_kwargs.weight_decay,
+                                    eps=mp.policy_kwargs.optimizer_kwargs.eps,
+                                ),
+                            ),
                             )
     elif cfg.model.agent.name == "BasePPO":
         model = PPO(
@@ -421,13 +473,13 @@ def main(cfg: DictConfig):
 
 
     checkpoint_callback = CheckpointCallback(
-        save_freq=1000,
-        save_path=os.path.join(cfg.experiment.log_dir, "checkpoints"),
+        save_freq=mp.checkpoint_freq,
+        save_path=os.path.join(BASE_DIR, cfg.experiment.log_dir, "checkpoints"),
         name_prefix="rl_model"
     )
     wandb_callback = CustomWandbCallback(
         verbose=2,
-        log_interval=2048,
+        log_interval=mp.log_interval,
         reward_setting=cfg.task.task.reward_setting
     )
     # Train the model

@@ -4,9 +4,9 @@ sim_params:
   use_case_partition_to_use: 0
   n_agvs: ???
   n_cs: ???
-  generate_orders: false
+  generate_orders: true  # Default to true for RL training
   verbose: false
-  resetting: false
+  resetting: true
   initial_pallets_storage_strategy: ???
   pure_lanes: true
   n_levels: ???
@@ -15,3 +15,5 @@ sim_params:
   pallet_shift_penalty_factor: ???
   compute_feature_trackers: true
   battery_capacity: 52
+  door_to_door: false  # CrossStacks overrides to true; WEPAStacks uses default
+  material_handling_time: 15  # CrossStacks overrides to 45; WEPAStacks uses default
