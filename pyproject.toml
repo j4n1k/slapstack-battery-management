@@ -44,6 +44,12 @@ dev = [
     "einops>=0.8.2",
     "tyro>=1.0.13",
 ]
+# PDF-to-Markdown extraction for research papers under docs/research/. NOT used
+# by the simulator or the RL stack; install with:
+#   uv pip install -e ".[research]"
+research = [
+    "pymupdf4llm",
+]
 
 [tool.setuptools.packages.find]
 # NOTE: the on-disk layout is nested, e.g. 1_environment/slapstack/slapstack/.

@@ -11,10 +11,10 @@ import torch.nn as nn
 import torch.optim as optim
 import tyro
 from einops import rearrange
-from minigrid.wrappers import ImgObsWrapper, RGBImgPartialObsWrapper
+# from minigrid.wrappers import ImgObsWrapper, RGBImgPartialObsWrapper
 
-from experiments.experiment_commons import ExperimentLogger
-from experiments.trainer import get_env
+from experiments.slap_comparison.experiment_commons import ExperimentLogger
+from experiments.rl.trainer import get_env
 # from pom_env import PoMEnv  # noqa
 from torch.distributions import Categorical
 from torch.utils.tensorboard import SummaryWriter
@@ -108,6 +108,8 @@ class Args:
     """the mini-batch size (computed in runtime)"""
     num_iterations: int = 0
     """the number of iterations (computed in runtime)"""
+    env_max_steps: int = 0
+    """Optional override for environment max episode steps. If 0, code will try to detect or fall back to a safe default."""
 
 
 # def make_env(env_id, idx, capture_video, run_name, render_mode="debug_rgb_array"):
@@ -489,14 +491,13 @@ if __name__ == "__main__":
     )
     env_ids = range(args.num_envs)
     env_current_episode_step = torch.zeros((args.num_envs,), dtype=torch.long)
-    # Determine maximum episode steps
-    max_episode_steps = envs.envs[0].max_episode_steps + 1
-    if not max_episode_steps:
-        envs.envs[0].reset()  # Memory Gym envs need to be reset before accessing max_episode_steps
-        max_episode_steps = envs.envs[0].max_episode_steps
-    if max_episode_steps <= 0:
-        max_episode_steps = 1024  # Memory Gym envs have max_episode_steps set to -1
-    # Set transformer memory length to max episode steps if greater than max episode steps
+    # Determine maximum episode steps. For this environment we don't rely on spec; use explicit override or fallback.
+    if args.env_max_steps and args.env_max_steps > 0:
+        max_episode_steps = int(args.env_max_steps)
+    else:
+        # Default fallback when episode length depends on actions / is unknown
+        max_episode_steps = 1024
+    # Set transformer memory length to not exceed the chosen max episode steps
     args.trxl_memory_length = min(args.trxl_memory_length, max_episode_steps)
 
     agent = Agent(args, observation_space, action_space_shape, max_episode_steps).to(device)
@@ -576,7 +577,7 @@ if __name__ == "__main__":
         for step in range(args.num_steps):
             global_step += args.num_envs
 
-            action_masks = [torch.BoolTensor(env.valid_action_mask()).to(device)
+            action_masks = [torch.BoolTensor(env.unwrapped.valid_action_mask()).to(device)
                             for env in envs.envs]
             action_masks = [mask.repeat(args.num_envs, 1) for mask in action_masks]
 

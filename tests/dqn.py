@@ -15,7 +15,7 @@ import tyro
 from stable_baselines3.common.buffers import ReplayBuffer
 from torch.utils.tensorboard import SummaryWriter
 
-from experiments.experiment_commons import ExperimentLogger
+from experiments.slap_comparison.experiment_commons import ExperimentLogger
 from slapstack import SlapEnv
 from slapstack.interface_templates import SimulationParameters
 from slapstack_controls.charging_policies import FixedChargePolicy, LowTHChargePolicy

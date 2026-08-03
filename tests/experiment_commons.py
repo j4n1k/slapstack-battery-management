@@ -273,7 +273,7 @@ def run_episode(simulation_parameters: SimulationParameters,
                 charging_check_strategy: ChargingPolicy,
                 print_freq=0,
                 warm_start=False, log_dir='./result_data/',
-                stop_condition=False, pickle_at_decisions=np.infty,
+                stop_condition=False, pickle_at_decisions=np.inf,
                 testing=False,
                 ):
     pickle_path = (f'end_env_{storage_strategy.name}_'

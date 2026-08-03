@@ -1,5 +1,7 @@
 import pickle
 from copy import deepcopy
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 from slapstack import SlapEnv
@@ -9,12 +11,27 @@ from slapstack_controls.output_converters import FeatureConverterCharging
 from slapstack_controls.storage_policies import ClosestOpenLocation, ConstantTimeGreedyPolicy, BatchFIFO
 from slapstack_controls.charging_policies import (FixedChargePolicy,
                                                   RandomChargePolicy,
-                                                  FullChargePolicy,
                                                   ChargingPolicy)
 from experiment_commons import (ExperimentLogger, LoopControl,
                                 create_output_str, count_charging_stations, delete_prec_dima, gen_charging_stations,
                                 gen_charging_stations_left, get_layout_path, delete_partitions_data,
                                 get_partitions_path)
+
+
+def load_pickle(
+        path: str | Path
+) -> Any:
+    with open(path, "rb") as in_file:
+        return pickle.load(in_file)
+
+
+def dump_pickle(
+        path: str | Path,
+        obj: Any
+) -> None:
+    with open(path, "wb") as out_stream:
+        pickle.dump(obj, out_stream)
+
 
 def get_env(sim_parameters: SimulationParameters,
             log_frequency: int,
@@ -160,7 +177,7 @@ class MCTSNode:
         for action in possible_actions:
             env_copy = deepcopy(env)  # Clone environment to simulate ahead
             next_state, reward, done, info, _ = env_copy.step(action)
-            child_node = MCTSNode(state=next_state, parent=self, action=action)
+            child_node = MCTSNode(state=env_copy, parent=self, action=action)
             self.children.append(child_node)
         return self.children
 
@@ -189,6 +206,7 @@ class MCTS:
     def __init__(self, env, save_dir: str = "./mcts_states"):
         self.env = env
         self.save_dir = save_dir
+        self.save_state(0)
 
     def save_state(self, state_id: int) -> str:
         """Save environment state to file"""
@@ -197,13 +215,15 @@ class MCTS:
             pickle.dump(self.env, f)
         return path
 
-    def load_state(self, path: str):
+    def load_state(self, state_id: id):
         """Load environment state from file"""
+        path = f"{self.save_dir}/state_{state_id}.pkl"
         with open(path, "rb") as f:
             return pickle.load(f)
 
     def run(self, root_state, num_simulations=1):
-        root = MCTSNode(state=root_state)
+        env = self.load_state(root_state)
+        root = MCTSNode(state=env)
 
         for _ in range(num_simulations):
             node = root
@@ -273,5 +293,13 @@ if __name__ == '__main__':
         sim_parameters=params,
         log_frequency=1000, nr_zones=3, log_dir=log_dir,
         logfile_name=logfile_name)
-    mcts = MCTS(environment)
-    mcts.run(0)
+
+    path = "./outputs/initial_sim_state.pkl"
+    dump_pickle(path, environment)
+
+    done = False
+
+    while not done:
+        mcts = MCTS(environment)  # New search tree from current state
+        best_action = mcts.run(50)  # Search for best action
+        _, reward, done, _, _ = environment.step(best_action)

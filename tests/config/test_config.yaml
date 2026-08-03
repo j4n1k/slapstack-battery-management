@@ -7,12 +7,12 @@ wandb:
   project_name: "subproc-vec-test"
 
 env:
-  use_case: "minislap"
+  use_case: "wepastacks_bm"
   n_partitions: 2
   n_agvs: 1
   seed: null  # Set to integer for reproducibility
-  train_partitions: [0]  # Partitions to use in parallel
-  eval_partitions: [0]
+  train_partitions: [0, 1, 2, 3]  # Partitions to use in parallel
+  eval_partitions: [3, 4]
   charging_thresholds: [0, 100]
   battery_capacity: 52
 

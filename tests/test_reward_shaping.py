@@ -191,11 +191,10 @@ def test_terminal_reward_added_on_done():
 def test_ppo_config_has_proposed_hyperparameters():
     """The PPO config should use the proposed hyperparameters:
     n_steps=4096, n_epochs=4, ent_coef=0.01, net_arch=[128,128]."""
-    import re
-    trainer_path = os.path.join(_REPO_ROOT, "experiments", "rl", "trainer.py")
-    with open(trainer_path, "r") as f:
+    config_path = os.path.join(_REPO_ROOT, "experiments", "rl", "config", "model", "base_ppo.yaml")
+    with open(config_path, "r") as f:
         content = f.read()
-    assert "n_steps=4096" in content, "n_steps not updated to 4096"
-    assert "n_epochs=4" in content, "n_epochs not updated to 4"
-    assert "ent_coef=0.01" in content, "ent_coef not set to 0.01"
-    assert "net_arch=[128, 128]" in content, "net_arch not updated to [128, 128]"
+    assert "n_steps: 4096" in content, "n_steps not set to 4096 in config"
+    assert "n_epochs: 4" in content, "n_epochs not set to 4 in config"
+    assert "ent_coef: 0.01" in content, "ent_coef not set to 0.01 in config"
+    assert "net_arch: [128, 128]" in content, "net_arch not set to [128, 128] in config"

@@ -144,6 +144,24 @@ def test_env_runs_a_short_episode():
     assert all(np.isfinite(b) for b in batteries), batteries
 
 
+def test_initial_batteries_configurable():
+    """initial_batteries option sets AGV battery levels on reset."""
+    env = _make_minislap_env()
+    env.reset()
+
+    # Reset with all AGVs at 20%
+    env.reset(options={'initial_batteries': 20})
+    for agv in env.core_env.state.agv_manager.agv_index.values():
+        assert agv.battery == 20.0, f"AGV {agv.id} battery: {agv.battery}"
+
+    # Reset with per-AGV batteries
+    env.reset(options={'initial_batteries': [10, 50, 90]})
+    agv0 = env.core_env.state.agv_manager.agv_index[0]
+    assert agv0.battery == 10.0, f"AGV 0 battery: {agv0.battery}"
+    agv1 = env.core_env.state.agv_manager.agv_index[1]
+    assert agv1.battery == 50.0, f"AGV 1 battery: {agv1.battery}"
+
+
 def test_hydra_config_compose():
     """Compose the selected Hydra config in-process (rl extra)."""
     hydra = pytest.importorskip("hydra")

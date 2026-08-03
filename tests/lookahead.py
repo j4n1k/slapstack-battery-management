@@ -9,7 +9,6 @@ from slapstack_controls.output_converters import FeatureConverterCharging
 from slapstack_controls.storage_policies import ClosestOpenLocation, ConstantTimeGreedyPolicy, BatchFIFO
 from slapstack_controls.charging_policies import (FixedChargePolicy,
                                                   RandomChargePolicy,
-                                                  FullChargePolicy,
                                                   ChargingPolicy, LowTHChargePolicy)
 from experiment_commons import (ExperimentLogger, LoopControl,
                                 create_output_str, count_charging_stations, delete_prec_dima, gen_charging_stations,
