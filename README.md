@@ -296,12 +296,11 @@ independent policies or by a combined policy:
 
 ## Battery model
 
-`battery_capacity` is in ampere-hours (Ah) and is configurable per use
-case.  `agv.battery` is 0–100 % of capacity.  Consumption and charging
-rates scale by capacity (see `interface_templates.py:124-129`).
-
-CrossStacks uses 100 Ah (slow depletion); WEPAStacks uses 52 Ah (faster
-depletion, ~3000 steps from 99 % to 17 %).
+`battery_capacity` is in ampere-hours (Ah) and is a configurable
+parameter of `SimulationParameters` — this is what makes the battery a
+model rather than a fixed constraint.  `agv.battery` is 0–100 % of
+capacity.  Consumption and charging rates scale by capacity (see
+`interface_templates.py:124-129`).
 
 See `docs/rl/battery_model.md` for the full battery model reference.
 
@@ -341,26 +340,11 @@ valid (see `docs/rl/battery_model.md`).
 
 For the full event/decision state machine, see `docs/simulation-flow.md`.
 
-## Use-case configurations
-
-The two battery-management use cases have distinct configurations.  Never
+For use-case-specific configurations, baselines, training setups, and
+results, see `docs/rl/crossstacks_battery_management.md` and
+`docs/rl/wepastacks_battery_management.md`.  These are different
+warehouses with different layouts, fleets, and order streams — do not
 mix their parameters or results.
-
-| Parameter | CrossStacks | WEPAStacks |
-|---|---|---|
-| Use case | `crossstacks_bm` | `wepastacks_bm` |
-| AGVs | 7 | 40 |
-| Charging stations | 4 | 3 |
-| Levels | 1 | 3 (block stacking) |
-| Battery capacity | 100 Ah | 52 Ah |
-| Door-to-door | True | False |
-| Material handling time | 45 s | 15 s |
-| Storage policy | ClosestOpenLocation | ConstantTimeGreedyPolicy |
-| Charging thresholds (RL) | `[0,30,40,50,60,70,80,90,100]` | `[0,40,50,60,70,80]` |
-
-See `docs/rl/crossstacks_battery_management.md` and
-`docs/rl/wepastacks_battery_management.md` for use-case-specific
-documentation, baselines, training setups, and results.
 
 # Running Experiments
 
