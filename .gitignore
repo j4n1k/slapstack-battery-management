@@ -37,6 +37,9 @@ experiments/rl/paper_eval/
 # Backup files
 *.bak
 
+# Copyrighted research papers (keep local, do not track)
+docs/research/*.pdf
+
 # Local tool config
 opencode.json
 
