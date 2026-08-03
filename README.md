@@ -255,34 +255,161 @@ The following unit load selection problem (ULSP) policies are implemented:
 * Batch Last In First Out (BLIFO)
 
 # Battery Management
-In this package we introduce battery management related extensions to SLAPStack.  
-This adds charging stations to the warehouse layout and battery consumption and replenishment mechanisms to the AMRs.  
-We further introduce multiple charging strategies to handle the charging decision and charging duration.
-A charging strategy always requires the decision of when to charge and how long to charge.  
-In SLAPStack these decisions can be handled either by two independent policies or by a combined policy.
-We implemented a LowerTHPolicy for the decision when to go charging and a FixedCharge Policy for the charging duration. 
+
+This package extends SLAPStack with battery management: charging stations
+in the warehouse layout, battery consumption during travel, and
+replenishment at charging stations.  AMRs have a battery level (0–100 %)
+that depletes during travel and charges at stations.  The simulation
+forces charging when battery drops below 20 %.
+
+## Charging event chain
+
+When a delivery or retrieval completes, the AGV is released and a
+`GoChargingCheck` event is created.  This triggers a **charging_check**
+decision: should the AGV go charge now?  If yes (or if battery < 20 %),
+a `ChargingFirstLeg` travel event routes the AGV to a charging station.
+On arrival, a **charging** decision determines the charging duration
+(how long to charge / target battery level).
+
+```
+Delivery/RetrievalSecondLeg → GoChargingCheck (charging_check decision)
+  → ChargingFirstLeg (travel to CS) → Charging (charging decision)
+  → Relocation (AGV back in circulation)
+```
+
 <p align="center">
 	<img src="1_environment/slapstack/readme/charging_event_chain.png" alt="charging event chain" width="500"/>
 </p>
-If charging is required, a ChargingFirstLeg event is created. 
-The main functionality of this event is to block the depleted AMR to prevent other events from selecting it for tasks and to route it to a charging station. 
-As soon as the AMR arrives at the charging station a ChargingSecondLeg event is created. This requires an action to determine the charging duration. 
 
-To be able to solve the charging and charging duration problem simultaneously, we further implemented a CombinedChargingPolicy that is a special case of the charging decision policy.  
-If it is decided that the AMR has to go charging a charging duration is provided at the same time.   
-The EventChain remains the same but the charging duration of the charging duration strategy is overwritten by the decision of the CombinedChargingPolicy.
+## Charging strategies
 
-The strategies are implemented in SLAPStack-Controls. The performance of different charging strategies can be compared in charging_threshold_cmp_wepastacks_bm.py   
+A charging strategy always requires two decisions: **when to charge** and
+**how long to charge**.  In SLAPStack these can be handled by two
+independent policies or by a combined policy:
 
-# On the use of action converters
-In SLAPStack numerous decision problems need to be handled simultaneously. To stay true to the gym API most decisions are handled in the background by the so-called autoplay mechanism. This requires us to fix the strategies that do not require a decision from outside in the action_converter.  
-An appropriate action converter to allow for charging decision would look like this: 
+- `LowTHChargePolicy(threshold)` — go charge when battery < threshold.
+- `FixedChargePolicy(target)` — charge to a fixed target battery level.
+- `FixedThreshold(low, high)` — charge to `high` when battery <= `low`.
+- `HighLow(low, high)` — charge to `high` when queue = 0, to `low` when
+  queue > 0 (queue-adaptive).
+- `CombinedChargingPolicy` — decides both when and how long in one step.
 
-[BatchFIFO(),
- ClosestOpenLocation(very_greedy=False),
- FixedChargePolicy(100)]
+## Battery model
 
-Here we fix the strategies for SLAP, ULSP, and the Charging Duration Problem. 
+`battery_capacity` is in ampere-hours (Ah) and is configurable per use
+case.  `agv.battery` is 0–100 % of capacity.  Consumption and charging
+rates scale by capacity (see `interface_templates.py:124-129`).
+
+CrossStacks uses 100 Ah (slow depletion); WEPAStacks uses 52 Ah (faster
+depletion, ~3000 steps from 99 % to 17 %).
+
+See `docs/rl/battery_model.md` for the full battery model reference.
+
+## Decision modes and configuration
+
+SLAPStack surfaces four decision modes to the agent.  Which modes the agent
+controls depends on the `action_converters` passed to `SlapEnv`:
+
+| Decision mode | Meaning | Autoplayed when |
+|---|---|---|
+| `delivery` | Choose a storage location for a delivery | A `ClosestOpenLocation` or similar storage policy is fixed |
+| `retrieval` | Choose which pallet/SKU to retrieve | A `BatchFIFO` or similar retrieval policy is fixed |
+| `charging_check` | Decide whether the AGV should go charge | A `LowTHChargePolicy` or similar is fixed |
+| `charging` | Decide the charging duration / target | A `FixedChargePolicy` or similar is fixed |
+
+When a decision mode is autoplayed, the fixed strategy handles it in the
+background and the agent never sees it.  The standard RL battery-management
+configuration fixes SLAP, ULSP, and charging duration, exposing only the
+`charging_check` decision to the RL agent:
+
+```python
+SlapEnv(
+    params,
+    state_converter=FeatureConverterCharging(features, reward_setting=8),
+    action_converters=[
+        BatchFIFO(),                        # retrieval (fixed)
+        ClosestOpenLocation(very_greedy=False),  # storage (fixed)
+        FixedChargePolicy(100),             # charging duration (fixed)
+    ],
+)
+```
+
+The agent's action space is `Discrete(len(charging_thresholds))` where
+action 0 = "don't charge" and action i > 0 = "charge to thresholds[i]".
+The 0 prefix in `charging_thresholds` is required so action 0 is always
+valid (see `docs/rl/battery_model.md`).
+
+For the full event/decision state machine, see `docs/simulation-flow.md`.
+
+## Use-case configurations
+
+The two battery-management use cases have distinct configurations.  Never
+mix their parameters or results.
+
+| Parameter | CrossStacks | WEPAStacks |
+|---|---|---|
+| Use case | `crossstacks_bm` | `wepastacks_bm` |
+| AGVs | 7 | 40 |
+| Charging stations | 4 | 3 |
+| Levels | 1 | 3 (block stacking) |
+| Battery capacity | 100 Ah | 52 Ah |
+| Door-to-door | True | False |
+| Material handling time | 45 s | 15 s |
+| Storage policy | ClosestOpenLocation | ConstantTimeGreedyPolicy |
+| Charging thresholds (RL) | `[0,30,40,50,60,70,80,90,100]` | `[0,40,50,60,70,80]` |
+
+See `docs/rl/crossstacks_battery_management.md` and
+`docs/rl/wepastacks_battery_management.md` for use-case-specific
+documentation, baselines, training setups, and results.
+
+# Running Experiments
+
+## Simulation smoke test
+
+```
+uv run python experiments/run_simulation.py --use-case minislap --seed 56513 --max-decisions 25
+```
+
+## Fixed-policy diagnostics
+
+```
+uv run python experiments/run_crossstacks_diag.py    # CrossStacks, ~5 min
+uv run python experiments/run_wepastacks_diag.py     # WEPAStacks, ~10 min
+```
+
+## RL training
+
+```
+# CrossStacks (short smoke test, ~2 min)
+uv run python experiments/rl/trainer.py \
+  model=ppo_cross sim_params=4cs-7agv-2pt-cross task=go_charging \
+  experiment.total_timesteps=16384 experiment.use_wandb=false
+
+# WEPAStacks (medium training, ~30 min)
+uv run python experiments/rl/trainer.py \
+  model=ppo_wepa sim_params=3cs-40agv-14pt-wepa task=go_charging \
+  task.task.charging_thresholds=[0,40,50,60,70,80] \
+  experiment.t_pt=[3] experiment.e_pt=[3] \
+  experiment.total_timesteps=200000 experiment.use_wandb=false
+```
+
+## Model behavior analysis
+
+```
+uv run python experiments/rl/analyze_model_behavior.py \
+  --model-path experiments/rl/logs/<run-dir>/PPO/best_model.zip \
+  --use-case wepastacks_bm --partitions 3 6 12
+```
+
+## TensorBoard
+
+```
+uv run tensorboard --logdir experiments/rl/logs
+```
+
+See `experiments/rl/README.md` for the full command reference and
+`docs/architecture.md` for package structure, Hydra config, and
+simulator internals.
 
 # Getting Started
 ## Installation

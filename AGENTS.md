@@ -93,6 +93,42 @@ The main areas are:
 
 Do not move responsibilities between these areas without a concrete reason.
 
+### Documentation structure
+
+Documentation is organized in tiers by longevity:
+
+**Permanent reference** (rarely changes; onboards new users and agents):
+* `README.md` — project overview, use cases, battery management, decision
+  modes, installation, and experiment commands.
+* `docs/architecture.md` — package structure, imports, entry points, Hydra
+  configuration, simulator lifecycle, performance, and known limitations.
+* `docs/simulation-flow.md` — the event/decision state machine with
+  concrete class/function references.
+
+**Durable modeling decisions** (updated when models or rewards change):
+* `docs/rl/battery_model.md` — battery capacity, consumption/charging
+  rates, action semantics, emergency charging.
+* `docs/rl/flow_time_reward.md` — flow-time reward mathematical derivation.
+* `docs/rl/crossstacks_battery_management.md` — CrossStacks-only RL
+  documentation, baselines, training setup, results.
+* `docs/rl/wepastacks_battery_management.md` — WEPAStacks-only RL
+  documentation, baselines, training setup, results.
+
+**Known issues** (updated as issues are fixed or discovered):
+* `docs/known-issues.md` — unfixed defects, suspected defects,
+  configuration inconsistencies, and maintainability problems.
+
+**Research** (papers and extracted notes):
+* `docs/research/` — source PDFs and Markdown notes for SLAPStack,
+  CROSSStacks, and WEPA battery management papers.
+
+**Active tasks** (current task contracts; deleted when complete):
+* `docs/tasks/active/` — non-trivial task specifications.
+
+**Transient notes** — do not commit.  If committed, extract durable
+findings into the appropriate tier and delete the transient file.  Git
+history is the archive for superseded content.
+
 ### Use-case boundary
 
 `crossstacks_bm` and `wepastacks_bm` are **different warehouses** with
@@ -143,7 +179,7 @@ wandb/tensorboard runs) and are state-changing.
 | Layout-dependent cache regeneration    | `uv run python experiments/regenerate_layouts.py` (overwrites `*_bm` layout CSVs and deletes `predecessors_*.npy` / `distance_matrix_*.npy` caches) | Ask                            |
 | Short RL training smoke test           | `uv run python experiments/rl/trainer.py model=ppo_cross sim_params=4cs-7agv-2pt-cross task=go_charging experiment.total_timesteps=16384 experiment.use_wandb=false` (one rollout + mandatory end-of-train eval; faster random-policy signal check: `uv run python experiments/rl/test_crossstacks_rl.py`, ~45 s) | Ask                            |
 | Long RL training                       | `uv run python experiments/rl/trainer.py model=ppo_wepa sim_params=3cs-40agv-14pt-wepa task=go_charging experiment.total_timesteps=4000000 experiment.use_wandb=false` | Explicit approval required     |
-| Full experiment matrix                 | `uv run python experiments/slap_comparison/slap_strategy_cmp_crossstacks.py` (note: `experiments/charging_comparison/charging_threshold_cmp_*.py` have broken flat imports — see `docs/runtime-map.md`) | Explicit approval required     |
+| Full experiment matrix                 | `uv run python experiments/slap_comparison/slap_strategy_cmp_crossstacks.py` (note: `experiments/charging_comparison/charging_threshold_cmp_*.py` have broken flat imports — see `docs/known-issues.md` C4) | Explicit approval required     |
 
 Classify commands by effect:
 
@@ -292,12 +328,8 @@ Do not add weighted proxy terms merely to push the policy away from undesirable 
 Additional objectives, penalties, or constraints require an explicit scientific justification.
 
 Do not repeatedly reward a cumulative KPI when an incremental formulation is required.
-
-Current reward formulations, their status, assumptions, and validation evidence belong in:
-
-```
-docs/rl/reward-design.md
-```
+Current reward formulations, their status, assumptions, and validation
+evidence belong in `docs/rl/flow_time_reward.md`.
 
 Consult that document before changing reward semantics. Do not treat a proposed formulation as settled unless it is documented as accepted.
 
@@ -371,20 +403,27 @@ Do not cite or attribute a claim to a paper that has not been inspected.
 
 Do not create a new Markdown report for every investigation.
 
-Use:
+Use the documentation structure described under "Documentation structure"
+above.  In summary:
 
-* `experiments/rl/README.md` for commands and brief usage information;
-* `docs/rl/` for durable RL analyses and modeling decisions;
-* `docs/research/` for papers and paper notes;
-* `docs/tasks/active/` for current non-trivial task contracts.
+* `README.md` — project overview and onboarding;
+* `docs/architecture.md` — codebase wiring and internals;
+* `docs/simulation-flow.md` — event state machine;
+* `docs/rl/` — durable RL analyses and modeling decisions;
+* `docs/known-issues.md` — unfixed defects;
+* `docs/research/` — papers and paper notes;
+* `docs/tasks/active/` — current task contracts;
+* `experiments/rl/README.md` — RL commands and brief usage.
 
 Update an existing canonical document when one already covers the topic.
 
 Temporary investigation notes should not remain in permanent documentation.
 
-Delete or merge superseded reports once their valid findings have been retained. Git history is the archive.
+Delete or merge superseded reports once their valid findings have been
+retained.  Git history is the archive.
 
-Do not duplicate the same rule or conclusion across multiple documents unless each location has a distinct purpose.
+Do not duplicate the same rule or conclusion across multiple documents
+unless each location has a distinct purpose.
 
 ## Tests and experiments
 

@@ -2,8 +2,7 @@
 
 This documents the **observed** event/decision state machine of the simulator,
 with concrete class/function references. "Observed" = verified by reading code
-and running `minislap`; "intended" = stated in README/`RL_CHARGING_ANALYSIS.md`
-but not verified here.
+and running `minislap`; "intended" = stated in README but not verified here.
 
 Source files (all under `1_environment/slapstack/slapstack/`):
 `interface.py` (`SlapEnv`), `core.py` (`SlapCore`, `SlapOrders`),
@@ -253,14 +252,8 @@ Observed (verified):
   `to_add` correction in `__create_event_on_charging_check` accounts for travel
   depletion only when `action>1`.
 
-Intended (per README / `RL_CHARGING_ANALYSIS.md`, not all verified):
+Intended (per README, not all verified):
 - `charging_check` triggered "after delivery/retrieval completes, battery<20
   forces charge" — verified the trigger; the "battery<20 forces" is enforced in
   `__create_event_on_charging_check` (`action != 0 or agv.battery < 20`),
   not in the GoChargingCheck creation (which is unconditional).
-- `RL_CHARGING_ANALYSIS.md` references event names like "ChargingSecondLeg" —
-  **no such class exists**; the charging completion event is named `Charging`
-  (`core_events.py:1004`). This is a documentation error in the analysis doc.
-- The analysis doc lists 10 strategy configurations (0..9) but
-  `__setup_strategy_config` defines 0..9 (10 values) — consistent — though the
-  doc's prose sometimes says "11 integer values".
