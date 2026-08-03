@@ -64,6 +64,17 @@ class SlapEnv(gym.Env):
         self.last_action_taken = None
         self.last_potential = None  # To store Φ(s) of the last state
         self.gamma = 0.99
+        # Episode-level operational accumulators (reset on each reset()).
+        # These back the terminal fields of info["operational"]; they are
+        # cheap (one add / max per step) and avoid scanning orders or AGVs.
+        self._prev_sim_time = 0.0
+        self._prev_flow_time_area = 0.0
+        self._ep_max_delivery_queue = 0
+        self._ep_max_retrieval_queue = 0
+        self._ep_charge_actions = 0
+        self._ep_work_actions = 0
+        self._ep_depleted_agv_time = 0.0
+        self._ep_rl_decisions = 0
         if self.autoplay():
             _, _, done = self.__skip_fixed_decisions(False)
             if done:
@@ -108,6 +119,91 @@ class SlapEnv(gym.Env):
         self.__go_charging_strategies = np.array(gc_opt)
         self.__setup_strategy_config()
 
+    def _build_operational_info(self, action, decision_mode, acted_agv_id,
+                                prev_sim_time, prev_flow_time_area, done):
+        """Build the per-transition operational snapshot for info["operational"].
+
+        Reads only cheap scalars already maintained by the simulation and
+        updates the episode accumulators. Terminal-only fields are added
+        when ``done`` is true. Does not scan orders, AGVs, events or storage.
+        """
+        s = self.__core.state
+        t = s.trackers
+        am = s.agv_manager
+        sim_time = s.time
+        delta_sim_time = sim_time - prev_sim_time
+        flow_time_area = t.flow_time_area
+        delta_flow_time_area = flow_time_area - prev_flow_time_area
+        n_depleted = am.get_n_depleted_agvs()
+        n_free = am.get_n_free_agvs()
+        n_busy = am.get_n_busy_agvs()
+        n_queued_delivery = t.n_queued_delivery_orders
+        n_queued_retrieval = t.n_queued_retrieval_orders
+        agv_battery = None
+        if acted_agv_id is not None and acted_agv_id in am.agv_index:
+            agv_battery = float(am.agv_index[acted_agv_id].battery)
+        selected_action = int(action) if isinstance(action, (int, np.integer)) else None
+        # Episode accumulators (updated every transition; read on terminal).
+        self._ep_max_delivery_queue = max(self._ep_max_delivery_queue,
+                                          n_queued_delivery)
+        self._ep_max_retrieval_queue = max(self._ep_max_retrieval_queue,
+                                           n_queued_retrieval)
+        if decision_mode == "charging_check":
+            if selected_action == 0:
+                self._ep_work_actions += 1
+            elif selected_action is not None and selected_action > 0:
+                self._ep_charge_actions += 1
+        # Right-endpoint Riemann sum of the depleted-AGV count over sim time.
+        self._ep_depleted_agv_time += n_depleted * delta_sim_time
+        terminal_reason = None
+        if done:
+            if self.__core.events.all_orders_complete() and t.n_active_orders == 0:
+                terminal_reason = "completed"
+            else:
+                terminal_reason = "premature"
+        info = {
+            "simulation_time": float(sim_time),
+            "delta_simulation_time": float(delta_sim_time),
+            "decision_mode": decision_mode,
+            "selected_action": selected_action,
+            "current_agv_battery": agv_battery,
+            "n_available_agvs": n_free + n_busy,
+            "n_working_agvs": n_busy,
+            "n_charging_agvs": int(am.n_charging_agvs),
+            "n_depleted_agvs": n_depleted,
+            "n_queued_delivery_orders": n_queued_delivery,
+            "n_queued_retrieval_orders": n_queued_retrieval,
+            "n_active_orders": t.n_active_orders,
+            "delta_flow_time_area": float(delta_flow_time_area),
+            "simulator_event_count": s.n_steps + s.n_silent_steps,
+            "terminal_reason": terminal_reason,
+        }
+        if done:
+            total_charging_time = float(sum(
+                agv.charging_utilization for agv in am.agv_index.values()))
+            completed_orders = len(t.finished_orders)
+            total_orders = s.params.n_orders
+            unfinished_orders = max(0, total_orders - completed_orders)
+            info.update({
+                "completed_orders": completed_orders,
+                "total_orders": total_orders,
+                "unfinished_orders": unfinished_orders,
+                "average_service_time": float(t.average_service_time),
+                "total_flow_time_area": float(flow_time_area),
+                "flow_time_identity_error": float(
+                    flow_time_area - t.total_service_time),
+                "total_charging_time": total_charging_time,
+                "total_depleted_agv_time": float(self._ep_depleted_agv_time),
+                "max_delivery_queue": self._ep_max_delivery_queue,
+                "max_retrieval_queue": self._ep_max_retrieval_queue,
+                "charge_action_count": self._ep_charge_actions,
+                "work_action_count": self._ep_work_actions,
+                "rl_decision_count": self._ep_rl_decisions,
+                "simulator_event_count": s.n_steps + s.n_silent_steps,
+                "simulated_episode_duration": float(sim_time),
+            })
+        return info
+
     def step(self, action: Union[int, np.ndarray]):
         # TODO: revisit and refactor this!!
         if self.__core.state.params.charging_thresholds:
@@ -120,12 +216,15 @@ class SlapEnv(gym.Env):
                 raise ValueError(
                     f"action {action} out of range for Discrete({self.action_space.n})")
         decision_mode = self.__core.decision_mode
+        # Capture the pre-step decision context (the AGV the agent is acting
+        # on and the simulation clock before this action plays out). These
+        # back the per-transition operational snapshot in info["operational"].
+        acted_agv_id = self.__core.state.current_agv
+        prev_sim_time = self.__core.state.time
+        prev_flow_time_area = self.__core.state.trackers.flow_time_area
+        self._ep_rl_decisions += 1
         direct_action = self.__transform_action(action)
         state, done = self.__core.step(direct_action)
-        # assert np.ravel_multi_index(direct_action, self.__core.state.S.shape)[0:2] != (0, 0)
-        # if np.ravel_multi_index(direct_action, self.__core.state.S.shape)[0:2] == (
-        #         0,0):
-        #     print("storage strategy:",  action)
         if self.__output_converter is None:
             # something other than RL is using this simulation
             if self.autoplay() and not done:
@@ -137,6 +236,11 @@ class SlapEnv(gym.Env):
         # Autoplay fixed decisions to reach the next agent decision point
         if self.autoplay() and not done:
             _, _, done = self.__skip_fixed_decisions(done)
+        # Build the per-transition operational snapshot from cheap scalar
+        # reads of the post-autoplay state plus the episode accumulators.
+        info = {"operational": self._build_operational_info(
+            action, decision_mode, acted_agv_id,
+            prev_sim_time, prev_flow_time_area, done)}
         # Compute observation AND reward from the same post-autoplay state
         # (temporal alignment: r_t and s_{t+1} must come from the same state)
         state_repr = self.__output_converter.modify_state(self.__core.state)
@@ -148,7 +252,7 @@ class SlapEnv(gym.Env):
                 self.__output_converter.reward_setting == 7:
             reward += -self.__core.state.trackers.average_service_time / 3600
         self.last_reward = reward
-        return state_repr, reward, done, False, {}
+        return state_repr, reward, done, False, info
 
     def test_sameSKU(self):
         for aisle in self.__core.state.state_cache.lane_manager.lane_index:
@@ -245,6 +349,17 @@ class SlapEnv(gym.Env):
                 for i, agv in enumerate(sorted(am.agv_index.values(), key=lambda a: a.id)):
                     if i < len(initial_batteries):
                         agv.battery = float(initial_batteries[i])
+
+        # Reset episode-level operational accumulators. The initial queue
+        # sizes seed the maxima so the pre-step baseline is accounted for.
+        self._prev_sim_time = self.__core.state.time
+        self._prev_flow_time_area = self.__core.state.trackers.flow_time_area
+        self._ep_max_delivery_queue = self.__core.state.trackers.n_queued_delivery_orders
+        self._ep_max_retrieval_queue = self.__core.state.trackers.n_queued_retrieval_orders
+        self._ep_charge_actions = 0
+        self._ep_work_actions = 0
+        self._ep_depleted_agv_time = 0.0
+        self._ep_rl_decisions = 0
 
         if self.__output_converter is not None:
             self.__output_converter.reset()

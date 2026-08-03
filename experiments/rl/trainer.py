@@ -2,14 +2,11 @@ import hydra
 from omegaconf import DictConfig, OmegaConf
 import os
 import sys
-import time
 import math
 
 import pandas as pd
 import numpy as np
-from sb3_contrib.common.maskable.evaluation import evaluate_policy
 from sb3_contrib.common.maskable.policies import MaskableActorCriticPolicy
-from sb3_contrib.common.maskable.utils import get_action_masks
 
 from sb3_contrib.common.wrappers import ActionMasker
 from stable_baselines3.common.callbacks import EvalCallback, CheckpointCallback
@@ -18,7 +15,6 @@ from sb3_contrib import MaskablePPO, RecurrentPPO
 from stable_baselines3.common.vec_env import VecMonitor, DummyVecEnv
 from stable_baselines3.common.env_util import make_vec_env
 from torch.optim import AdamW
-from torch.utils.tensorboard import SummaryWriter
 import wandb
 
 # Make repository root importable when running as a script
@@ -26,9 +22,10 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__f
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from experiments.rl.custom_callbacks import CustomWandbCallback, MaskableEvalCallback
+from experiments.rl.custom_callbacks import (
+    OperationalMetricsCallback, OperationalEvalCallback, run_eval_episodes)
 
-from experiments.slap_comparison.experiment_commons import (ExperimentLogger, LoopControl,
+from experiments.slap_comparison.experiment_commons import (ExperimentLogger,
                                                             count_charging_stations, delete_prec_dima, gen_charging_stations,
                                                             gen_charging_stations_left, get_layout_path, delete_partitions_data,
                                                             get_partitions_path)
@@ -36,7 +33,7 @@ from slapstack import SlapEnv
 from slapstack.interface_templates import SimulationParameters
 from slapstack_controls.output_converters import FeatureConverterCharging
 from slapstack_controls.storage_policies import ClosestOpenLocation, ConstantTimeGreedyPolicy, BatchFIFO
-from slapstack_controls.charging_policies import ChargingPolicy, LowTHChargePolicy, FixedChargePolicy
+from slapstack_controls.charging_policies import LowTHChargePolicy, FixedChargePolicy
 
 
 def get_env(sim_parameters: SimulationParameters,
@@ -78,128 +75,67 @@ def get_env(sim_parameters: SimulationParameters,
                                LowTHChargePolicy(20)])
 
 
-def _init_run_loop(simulation_parameters, name, log_dir, cfg, state_converter=True):
-    pt = simulation_parameters.use_case_partition_to_use
-    logfile_name = f'pt_{pt}_COL_PPO_{cfg.task.task.reward_setting}_{str(simulation_parameters.interrupt_charging_mode)}'
-    environment: SlapEnv = get_env(
-        sim_parameters=simulation_parameters,
-        log_frequency=1000, nr_zones=3, log_dir=log_dir,
-        #logfile_name=f'{name}_th{name}'
-        logfile_name=logfile_name, state_converter=state_converter, cfg=cfg)
-    loop_controls = LoopControl(environment, steps_per_episode=None)
-    return environment, loop_controls
+def run_evaluation(cfg, model, eval_env, n_eval_episodes=None,
+                   use_masking=True, storage_strategy=None,
+                   state_converter=True):
+    """Final post-training evaluation using the same evaluator as the eval
+    callback.
+
+    For SB3 models (with ``.predict``), runs ``n_eval_episodes`` deterministic
+    episodes on ``eval_env`` (already wrapped with ``ActionMasker``) via
+    ``run_eval_episodes`` and returns the structured summary dict.
+
+    For fixed charging policies (``state_converter=False`` baseline path),
+    drives one episode per held-out partition with the policy and returns a
+    minimal summary built from the simulator state.
+    """
+    e_partitions = list(cfg.evaluation.eval_partitions)
+    if n_eval_episodes is None:
+        n_eval_episodes = len(e_partitions) if e_partitions else 1
+
+    if hasattr(model, "predict"):
+        summary = run_eval_episodes(
+            model, eval_env, n_eval_episodes,
+            deterministic=True, use_masking=use_masking)
+        _print_eval_summary(summary)
+        return summary
+
+    return _run_fixed_policy_evaluation(
+        cfg, model, storage_strategy, e_partitions, state_converter)
 
 
-def run_episode(simulation_parameters: SimulationParameters,
-                model,
-                cfg,
-                print_freq=0,
-                log_dir='',
-                writer=None,
-                state_converter=True,
-                stop_condition=False):
-    name = cfg.model.agent.name
-    #df_actions = pd.DataFrame(columns=["Step", "Action", "kpi__makespan"])
-    df_actions = pd.DataFrame()
-    env, loop_controls = _init_run_loop(
-        simulation_parameters, name, log_dir, cfg, state_converter)
-    loop_controls.state = env.core_env.state
-    pt_idx = simulation_parameters.use_case_partition_to_use
-    parametrization_failure = False
-    start = time.time()
-    data = []
-    observations, _ = env.reset()
-
-    while not loop_controls.done:
-        if env.core_env.decision_mode == "charging":
-            prev_event = env.core_env.previous_event
-            # observations = env.current_state_repr
-            if isinstance(model, ChargingPolicy):
-                action = model.get_action(loop_controls.state,
-                                                      agv_id=prev_event.agv_id)
-            else:
-                action, state = model.predict(observations,
-                                              deterministic=True)
-        elif env.core_env.decision_mode == "charging_check":
-            prev_event = env.core_env.previous_event
-            # observations = env.current_state_repr
-            if isinstance(model, MaskablePPO):
-                action_masks = get_action_masks(env)
-                action, _states = model.predict(observations,
-                                                action_masks=action_masks,
-                                                deterministic=True)
-                data.append({"step": loop_controls.n_decisions, "features": observations, "action": action})
-            else:
-                action, _ = model.predict(observations,
-                                        deterministic=True)
-        else:
-            raise ValueError
-        observations, reward, loop_controls.done, info, _ = env.step(action.item())
-        if print_freq and loop_controls.n_decisions % print_freq == 0:
-            ExperimentLogger.print_episode_info(
-                name, start, loop_controls.n_decisions,
-                loop_controls.state)
-        loop_controls.n_decisions += 1
-        if isinstance(model, SAC):
-            action = action[0]
-        logs = env.core_env.logger.get_log()
-        am = env.core_env.state.agv_manager
-        s = env.core_env.state
-        action_taken = pd.DataFrame(data={
-            "Step": [loop_controls.n_decisions],
-            "Action": [action[0] if isinstance(model, SAC) else action.item()],
-            "kpi__makespan": [s.time],
-            "kpi__average_service_time": [s.trackers.average_service_time],
-            "avg_battery_level": [am.get_average_agv_battery()],
-            "n_queued_charging_events": [sum(len(lst) for lst in am.queued_charging_events.values())],
-            "n_queued_retrieval_orders": [s.trackers.n_queued_retrieval_orders],
-            "n_depleted_agvs": [am.get_n_depleted_agvs()]
-        })
-        if writer:
-            writer.add_scalar(f'Evaluation/{pt_idx}/Makespan', s.time, pt_idx)
-            writer.add_scalar(f'Evaluation/{pt_idx}/Servicetime', s.trackers.average_service_time, pt_idx)
-            writer.add_scalar(f'Evaluation/{pt_idx}/Avg_Battery_Level', am.get_average_agv_battery(), pt_idx)
-            writer.add_scalar(f'Evaluation/{pt_idx}/N_Charging_Events', sum(len(lst) for lst in am.queued_charging_events.values()), pt_idx)
-            writer.add_scalar(f'Evaluation/{pt_idx}/N_Retrieval_Orders', s.trackers.n_queued_retrieval_orders, pt_idx)
-            writer.add_scalar(f'Evaluation/{pt_idx}/N_Depleted_AGV', am.get_n_depleted_agvs(), pt_idx)
-            action = action.item()
-            writer.add_scalar(f'Evaluation/{pt_idx}/Action', action)
-
-        df_actions = pd.concat([df_actions, action_taken])
-        if loop_controls.pbar is not None:
-            loop_controls.pbar.update(1)
-        if not loop_controls.done and stop_condition:
-            # will set the done control to true is stop criteria is met
-            loop_controls.done = loop_controls.stop_prematurely()
-            if loop_controls.done:
-                parametrization_failure = True
-                env.core_env.logger.write_logs()
-        if loop_controls.done:
-            env.core_env.logger.write_logs()
-    ExperimentLogger.print_episode_info(
-        name, start, loop_controls.n_decisions,
-        loop_controls.state)
-    if data:
-        data_np = np.stack([obs['features'] for obs in data])
-        data_pd = pd.DataFrame(data_np, columns=cfg.experiment.feature_list)
-        actions = np.stack([obs["action"] for obs in data])
-        data_pd = pd.concat([data_pd, pd.DataFrame(actions,
-                                                   columns=["action"])], axis=1)
-    else:
-        data_pd = pd.DataFrame()
-    return parametrization_failure, df_actions
+def _print_eval_summary(summary):
+    n = summary["n_completed"] + summary["n_incomplete"]
+    print(f"[evaluation] mean_reward={summary['mean_reward']:.4f} "
+          f"+/- {summary['std_reward']:.4f}")
+    print(f"[evaluation] mean_service_time="
+          f"{summary['mean_service_time']:.2f}s "
+          f"(completed {summary['n_completed']}/{n})")
+    print(f"[evaluation] completion_rate={summary['completion_rate']:.2f}")
+    print(f"[evaluation] mean_charge_action_fraction="
+          f"{summary['mean_charge_action_fraction']:.3f}")
+    for i, e in enumerate(summary["episodes"]):
+        op = e["operational"]
+        print(f"  episode {i}: reward={e['reward']:.4f} len={e['length']} "
+              f"terminal={e['terminal_reason']} "
+              f"st={op.get('average_service_time')} "
+              f"completed={op.get('completed_orders')}/"
+              f"{op.get('total_orders')}")
 
 
-def run_evaluation(cfg, model, storage_strategy, state_converter=True):
-    BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    writer = SummaryWriter(log_dir=os.path.join(BASE_DIR, cfg.experiment.log_dir))
-    e_partitions = cfg.evaluation.eval_partitions
-    reward = 0
+def _run_fixed_policy_evaluation(cfg, model, storage_strategy, e_partitions,
+                                 state_converter):
+    """Drive fixed charging policies over held-out partitions (baseline path).
+
+    Fixed policies act on the simulator state directly (not observations), so
+    they cannot use ``run_eval_episodes``. This minimal loop replaces the old
+    per-step pandas/SummaryWriter logging and returns a concise summary.
+    """
+    episodes = []
     for pt_idx in e_partitions:
         params = SimulationParameters(
             use_case=cfg.sim_params.use_case,
             use_case_n_partitions=cfg.sim_params.use_case_n_partitions,
-            # use_case_n_partitions=1,
             use_case_partition_to_use=pt_idx,
             partition_by_week=cfg.sim_params.partition_by_week,
             partition_by_day=cfg.sim_params.partition_by_day,
@@ -220,21 +156,51 @@ def run_evaluation(cfg, model, storage_strategy, state_converter=True):
             battery_capacity=cfg.sim_params.battery_capacity,
             interrupt_charging_mode=cfg.sim_params.interrupt_charging_mode,
             door_to_door=cfg.sim_params.door_to_door,
-            material_handling_time=cfg.sim_params.material_handling_time
+            material_handling_time=cfg.sim_params.material_handling_time,
         )
-
-        parametrization_failure, episode_results = run_episode(
-            simulation_parameters=params,
-            cfg=cfg,
-            model=model,
-            print_freq=100000,
+        env = get_env(
+            sim_parameters=params, log_frequency=1000, nr_zones=3,
             log_dir=cfg.experiment.log_dir,
-            writer=writer,
-            state_converter=state_converter
-        )
-
-    writer.close()
-    return reward / len(e_partitions)
+            logfile_name=f"pt_{pt_idx}_fixed_policy",
+            reward_setting=cfg.task.task.reward_setting,
+            state_converter=state_converter, cfg=cfg)
+        env.reset()
+        done = False
+        n_decisions = 0
+        while not done:
+            mode = env.core_env.decision_mode
+            if mode == "charging_check":
+                action = model.get_action(
+                    env.core_env.state,
+                    agv_id=env.core_env.previous_event.agv.id)
+            elif mode == "charging":
+                action = model.get_action(
+                    env.core_env.state,
+                    agv_id=env.core_env.previous_event.agv_id)
+            else:
+                action = 0
+            _, _, done, _, _ = env.step(action)
+            n_decisions += 1
+        s = env.core_env.state
+        episodes.append({
+            "partition": pt_idx,
+            "average_service_time": float(s.trackers.average_service_time),
+            "completed_orders": len(s.trackers.finished_orders),
+            "total_orders": s.params.n_orders,
+            "n_decisions": n_decisions,
+            "simulated_duration": float(s.time),
+        })
+        print(f"[fixed-policy eval] pt={pt_idx} "
+              f"st={s.trackers.average_service_time:.2f}s "
+              f"completed={len(s.trackers.finished_orders)}/{s.params.n_orders}")
+    service_times = [e["average_service_time"] for e in episodes]
+    return {
+        "episodes": episodes,
+        "mean_service_time": float(np.mean(service_times)) if service_times else float("nan"),
+        "n_completed": len(episodes),
+        "n_incomplete": 0,
+        "completion_rate": 1.0 if episodes else 0.0,
+    }
 
 
 def mask_fn(env: SlapEnv):
@@ -451,14 +417,16 @@ def main(cfg: DictConfig):
         raise ValueError(f"Unknown model: {cfg.model.agent.name}")
 
     if isinstance(env, ActionMasker):
-        eval_callback = MaskableEvalCallback(
+        eval_callback = OperationalEvalCallback(
             eval_env,
-            best_model_save_path=best_model_path,
-            log_path=os.path.join(cfg.experiment.log_dir, "eval"),
             eval_freq=cfg.experiment.eval_freq,
+            n_eval_episodes=cfg.experiment.n_eval_episodes,
+            best_model_save_path=best_model_path,
+            log_path=os.path.join(
+                cfg.experiment.log_dir, "eval", "eval_results.jsonl"),
             deterministic=True,
-            render=False,
-            n_eval_episodes=cfg.experiment.n_eval_episodes
+            verbose=1,
+            use_masking=True,
         )
     else:
         eval_callback = EvalCallback(
@@ -468,52 +436,58 @@ def main(cfg: DictConfig):
             eval_freq=cfg.experiment.eval_freq,
             deterministic=True,
             render=False,
-            n_eval_episodes=cfg.experiment.n_eval_episodes
+            n_eval_episodes=cfg.experiment.n_eval_episodes,
         )
-
 
     checkpoint_callback = CheckpointCallback(
         save_freq=mp.checkpoint_freq,
         save_path=os.path.join(BASE_DIR, cfg.experiment.log_dir, "checkpoints"),
-        name_prefix="rl_model"
+        name_prefix="rl_model",
     )
-    wandb_callback = CustomWandbCallback(
-        verbose=2,
-        log_interval=mp.log_interval,
-        reward_setting=cfg.task.task.reward_setting
-    )
-    # Train the model
-    if cfg.model.agent.name != "Threshold":
-        if cfg.experiment.setting == "train":
-            model.learn(
-                total_timesteps=cfg.experiment.total_timesteps,
-                callback=[checkpoint_callback, eval_callback],
-                progress_bar=False,
-                log_interval=1,
-                tb_log_name=f"{cfg.experiment.name}_{cfg.model.agent.name}_{cfg.experiment.id}"
-            )
-            model.save(f"{cfg.experiment.log_dir}/final_model_{cfg.model.agent.name}_{cfg.experiment.id}.zip")
+    operational_callback = OperationalMetricsCallback(verbose=0)
 
-        # Run evaluation episode
-        if cfg.experiment.setting == "train":
-            best_model_file = os.path.join(best_model_path, "best_model.zip")
-            if os.path.exists(best_model_file):
-                best_model = model.load(os.path.join(best_model_path, "best_model"))
-            else:
-                print(f"Best model not found at {best_model_file}; "
-                      f"using the final trained model for evaluation.")
-                best_model = model
-        elif cfg.experiment.setting == "eval":
-            current_dir = os.path.dirname(os.path.abspath(__file__))
-            model_path = os.path.join(current_dir, cfg.experiment.model_path)
-            best_model = model.load(model_path)
-        if cfg.experiment.setting == "train" or cfg.experiment.setting == "eval":
-            mean_eval_reward = run_evaluation(cfg, best_model, storage_strategy)
-    else:
-        mean_eval_reward = run_evaluation(cfg, model, storage_strategy, state_converter=False)
-    if run is not None:
-        wandb.finish()
-    return mean_eval_reward
+    eval_result = None
+    use_masking = isinstance(env, ActionMasker)
+    try:
+        if cfg.model.agent.name != "Threshold":
+            if cfg.experiment.setting == "train":
+                model.learn(
+                    total_timesteps=cfg.experiment.total_timesteps,
+                    callback=[checkpoint_callback, operational_callback,
+                              eval_callback],
+                    progress_bar=False,
+                    log_interval=1,
+                    tb_log_name=f"{cfg.experiment.name}_{cfg.model.agent.name}_{cfg.experiment.id}"
+                )
+                model.save(f"{cfg.experiment.log_dir}/final_model_{cfg.model.agent.name}_{cfg.experiment.id}.zip")
+
+            # Run evaluation episode
+            if cfg.experiment.setting == "train":
+                best_model_file = os.path.join(best_model_path, "best_model.zip")
+                if os.path.exists(best_model_file):
+                    best_model = model.load(os.path.join(best_model_path, "best_model"))
+                else:
+                    print(f"Best model not found at {best_model_file}; "
+                          f"using the final trained model for evaluation.")
+                    best_model = model
+            elif cfg.experiment.setting == "eval":
+                current_dir = os.path.dirname(os.path.abspath(__file__))
+                model_path = os.path.join(current_dir, cfg.experiment.model_path)
+                best_model = model.load(model_path)
+            if cfg.experiment.setting in ("train", "eval"):
+                eval_result = run_evaluation(
+                    cfg, best_model, eval_env,
+                    use_masking=use_masking,
+                    storage_strategy=storage_strategy)
+        else:
+            eval_result = run_evaluation(
+                cfg, model, eval_env,
+                use_masking=False,
+                storage_strategy=storage_strategy, state_converter=False)
+    finally:
+        if run is not None:
+            wandb.finish()
+    return eval_result
 
 
 if __name__ == "__main__":
