@@ -27,3 +27,18 @@ outputs/
 *.npy
 run_episode.prof
 tree.txt
+
+# Eval / experiment artifacts
+experiments/rl/evaluations/
+experiments/charging_comparison/result_data_charging_*/
+experiments/heatmap_plots/
+experiments/rl/paper_eval/
+
+# Backup files
+*.bak
+
+# Local tool config
+opencode.json
+
+# Temporary investigation notes
+RL_CHARGING_ANALYSIS.md
