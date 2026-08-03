@@ -39,6 +39,7 @@ experiments/rl/paper_eval/
 
 # Copyrighted research papers (keep local, do not track)
 docs/research/*.pdf
+docs/research/*.md
 
 # Local tool config
 opencode.json
