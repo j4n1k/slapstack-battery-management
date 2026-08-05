@@ -140,6 +140,69 @@ leave one episode truncated at the buffer boundary (GAE-bootstrapped at
 γ=1.0 over a ~30 K-step tail).  See `model/ppo_wepa.yaml`
 (`model.agent.model_params.n_steps`), read by `trainer.py:357`.
 
+## Order-stream characterization
+
+Deterministic, read-only statistics over the real order data behind the
+partitions, computed by
+`experiments/characterize_order_stream.py` (standalone — not a test, not part
+of the RL suite).  Regenerate and extend with::
+
+    uv run python experiments/characterize_order_stream.py --use-case wepastacks_bm
+
+The JSON summary is written to
+`experiments/outputs/order_stream_stats/wepastacks_bm.json` (gitignored,
+regenerable).  These statistics exist to inform data-generation and
+train/validation design — see the "Training and validation approach" notes
+below.  Findings (seed-free, deterministic):
+
+**Volume and balance.**  411,830 orders over 87.6 days.  Deliveries and
+retrievals are balanced (49.8 % / 50.2 %).  ~10 full weeks, mean 36.2 K
+orders/week; the eval weeks (periods 10-12, 30.2-31.8 K) are ~12 % lighter
+than the training weeks (periods 2-7, 32.5-37.1 K) — the workload shift seen
+in the model's eval charging share.
+
+**Arrival process is bursty, not Poisson.**  50.2 % of inter-arrival gaps are
+zero (same-timestamp order batches); non-zero gaps have mean 37 s and CV ≈ 12;
+hourly count dispersion var/mean ≈ 1370 (Poisson would be ≈ 1).  Orders
+arrive in dense, batched bursts rather than as a steady stream.
+
+**Weekly structure.**  5-day operation: days 0-4 carry 60-66 K orders each,
+days 5-6 only 20-22 K (3.2x weekday/weekend ratio).  Days are front-loaded:
+hours 0-15 (period-relative) hold most orders, hours 16-23 taper to ~0.
+
+**SKU structure.**  122 SKUs (ids 2-136); top-10 share 37 %; rank-frequency
+follows a rough Zipf power law (slope ≈ −1.8, R² ≈ 0.61).  Almost every SKU
+is both delivered and retrieved (115 of 122).
+
+**Locations.**  4 sources with one dominant source (93 % of deliveries);
+10 sinks, spread (top sink 10 %).
+
+**Batch ids.**  7,496 distinct batch ids, median 33 orders per batch (up to
+1,019).  The `batch` field is a batch *identifier*, not a quantity: the
+simulation moves one pallet per order (`core.py create_orders_from_list`,
+`core_events.py`), so the fill-level replay of delivery +1 / retrieval −1 is
+consistent with simulation semantics.
+
+**Inventory consistency (validated).**  For every partition boundary,
+`fill{k+1}[sku] == fill{k}[sku] + deliveries(sku) − retrievals(sku)` holds
+exactly (0 mismatches).  This confirms the ground-truth fill snapshots are
+consistent with the order stream and with the `{period} = partition {period-1}`
+mapping used throughout.
+
+**Implications for synthetic data generation.**  Any credible generator must
+reproduce batched (zero-gap) arrivals, front-loaded 5-day weeks, a Zipf-ish
+SKU mix, and the dominant-source structure.  The existing minislap generator
+(`use_cases/minislap/gen_orders.py`: Normal inter-arrivals, uniform
+SKU/location, mean-reverting type balance) matches none of these and is not
+suitable as-is for WEPA-scale data.  Resampling or time-warping the real
+stream preserves this structure and is therefore the preferred cheap route to
+broader training coverage; full synthesis is only defensible after
+calibrating to these statistics.
+
+CrossStacks is structurally different (15 days, 3 partitions, ~unique SKUs,
+spread sources/sinks) and must not share generator or evaluation conclusions
+with WEPAStacks.
+
 ## Action Space and Charging Thresholds
 
 **The 0 prefix is required for RL training.**  RL action 0 universally means
@@ -429,8 +492,10 @@ Eval mean service time at 524K/1048K/1573K steps: 1119 s / 808 s / 736 s.
 >
 > The canonical heuristic runner is `experiments/rl/charging_strategy_compare.py`
 > (actual `ChargingStrategy` classes, non-RL mode); the model is evaluated by
-> the trainer's own eval (`eval_results.jsonl`).  This section must be
-> regenerated with those before any comparison is trusted.
+> the trainer's own eval (`eval_results.jsonl`).  The comparison has been
+> **regenerated** with those on the actual eval weeks 9-11 — see the
+> "Canonical frontier" subsection below.  The old tables are retained as
+> provenance only.
 
 Table retained for provenance only — numbers INVALID:
 
@@ -443,9 +508,55 @@ Table retained for provenance only — numbers INVALID:
 > The interpretation paragraph and the two subsections below ("Charging
 > behavior" and "Findings") are all derived from the INVALID table above and
 > are therefore INVALID too.  They are retained only as provenance of what was
-> once claimed; do not reuse their conclusions until the comparison is
-> regenerated with `experiments/rl/charging_strategy_compare.py` and the
-> trainer's eval.
+> once claimed; do not reuse their conclusions.
+
+### Canonical frontier (regenerated 2026-08-05)
+
+Heuristics run through `experiments/rl/charging_strategy_compare.py` (real
+`ChargingStrategy` classes, non-RL mode, deterministic, seed 56513, full
+episodes, all orders completed).  Model = trainer's own eval of the best
+checkpoint (step 524288, `best_model.zip`) on the same partitions.  Values
+are avg service time in seconds (charge share in % of RL decisions).  The
+model's eval episodes map to partitions by length: pt9=30229, pt10=31837,
+pt11=30341 orders.
+
+| Week | Model (524K) | FT(20,60) | HighLow(20,40) | FT(20,80) | FT(20,40) | FT(20,100) | Opportunistic | FCC(100) |
+|------|--------------|-----------|----------------|-----------|-----------|------------|---------------|----------|
+| pt=9 | 1199.0 (2.9%) | 1033.5 (2.2%) | 1329.9 (2.7%) | 1105.9 (1.5%) | 1403.6 (4.4%) | **890.3** (1.2%) | 1444.9 (14.3%) | 14432.5 (100%) |
+| pt=10 | **1102.0** (2.9%) | 1140.8 (2.3%) | 1154.6 (2.7%) | 1323.2 (1.5%) | 1119.4 (4.4%) | 1598.8 (1.2%) | 1207.9 (17.6%) | 14578.2 (100%) |
+| pt=11 | 728.1 (2.9%) | 799.0 (2.3%) | **703.5** (2.4%) | 779.2 (1.6%) | 820.3 (4.4%) | 870.7 (1.2%) | 955.4 (19.6%) | 11534.2 (100%) |
+| mean | 1009.7 (2.9%) | **991.1** (2.3%) | 1062.7 (2.6%) | 1069.5 (1.5%) | 1114.4 (4.4%) | 1120.0 (1.2%) | 1202.7 (17.2%) | 13515.0 (100%) |
+
+Best per row in bold.  Opportunistic depleted one AGV on pt=10 and pt=11;
+FT(20,60) depleted one AGV on pt=11 (emergency charging) while still
+completing all orders.
+
+**Interpretation.**  The model's 2-3 % eval charge share is **not a
+degenerate never-charge failure** and is not a generalization failure: it
+sits inside the efficient band of the frontier (1.2-4.4 %) and the model is
+2nd-best of all policies on average service time (1009.7 s), beaten only by
+`FixedThreshold(20,60)` (991.1 s, +1.9 %).  It beats the training-era
+heuristic `FixedThreshold(20,40)` on every week (mean 1114.4 s, i.e. ~9.4 %
+better) — consistent with the model having generalized away from the
+low-battery regime it saw in training towards the lighter eval workload.  The
+model's edge is charging **timing**, not share: `HighLow(20,40)` at nearly
+the same charge share (2.6 %) is ~5.2 % worse on average (1062.7 s), and on
+pt=9 the model (2.9 %) beats HighLow (2.7 %) by 131 s.
+
+The residual gap is real but small and week-specific: `FT(20,60)` is much
+better on the heavy week pt=9 (1033.5 vs 1199.0, -166 s) where the model
+over-charges relative to the optimum, while the model wins pt=10
+(1102.0 vs 1140.8) and pt=11 (728.1 vs 799.0).  Low charge share is
+*risky on heavy weeks*: `FT(20,100)` is best on pt=9 (890.3 s @ 1.2 %) but
+worst of all non-FCC policies on pt=10 (1598.8 s).  The final checkpoint
+(2097152) is worse than 524288 (1104.9 s @ 4.4 %) and matches
+`FixedThreshold(20,40)`'s service time exactly on pt=9, evidence of
+late-training drift rather than a better strategy.
+
+Caveats: single seed (56513), single temporal split (train [1..6],
+eval [9..11]); the frontier is noisy at the week level (esp. pt=9), so the
+1.9 % `FT(20,60)` edge and the per-week ordering are not established at any
+significance level.
 
 ### Charging behavior (does the 2M model degenerate to never-charge?) [INVALID — see above]
 

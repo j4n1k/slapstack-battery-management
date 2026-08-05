@@ -42,6 +42,8 @@ from experiments.diagnose_tradeoff import (
 def make_strategies():
     return [
         ("FixedThreshold(20,40)", FixedThreshold(20, 40)),
+        ("FixedThreshold(20,60)", FixedThreshold(20, 60)),
+        ("FixedThreshold(20,80)", FixedThreshold(20, 80)),
         ("FixedThreshold(20,100)", FixedThreshold(20, 100)),
         ("HighLow(20,40)", HighLow(20, 40)),
         ("FixedChargePolicy(100)", FixedChargePolicy(100)),
