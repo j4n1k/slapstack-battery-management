@@ -18,7 +18,7 @@ the RL model's deterministic evaluations (``trainer.py`` / its
 Usage::
 
     uv run python experiments/rl/charging_strategy_compare.py \
-        --use-case wepastacks_bm --partitions 9 10 11
+        --use-case wepastacks_bm --partitions 2 4 6 8 10 12
 
 The optional ``--max-decisions`` cap is for smoke tests only.
 """
@@ -74,7 +74,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--use-case", type=str, default="wepastacks_bm",
                         choices=["wepastacks_bm", "crossstacks_bm"])
-    parser.add_argument("--partitions", type=int, nargs="+", default=[9, 10, 11])
+    parser.add_argument("--partitions", type=int, nargs="+",
+                        default=[2, 4, 6, 8, 10, 12])
     parser.add_argument("--n-partitions", type=int, default=14)
     parser.add_argument("--max-decisions", type=int, default=None,
                         help="Optional cap on decisions per episode "

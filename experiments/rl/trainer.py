@@ -116,9 +116,12 @@ def _print_eval_summary(summary):
           f"{summary['mean_charge_action_fraction']:.3f}")
     for i, e in enumerate(summary["episodes"]):
         op = e["operational"]
+        ch = (op.get("charge_action_count", 0) /
+              max(1, op.get("rl_decision_count", 1)))
         print(f"  episode {i}: reward={e['reward']:.4f} len={e['length']} "
               f"terminal={e['terminal_reason']} "
               f"st={op.get('average_service_time')} "
+              f"charge_fraction={ch:.4f} "
               f"completed={op.get('completed_orders')}/"
               f"{op.get('total_orders')}")
 

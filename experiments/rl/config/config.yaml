@@ -15,13 +15,15 @@ experiment:
   eval_freq: 262144
   # Must equal len(e_pt): eval episodes are deterministic for a given
   # (seed, partition, policy), so repeats add no information and would only
-  # re-weight the best-model-selection mean.  For e_pt=[9,10,11] this is 3.
-  n_eval_episodes: 3
+  # re-weight the best-model-selection mean.  For e_pt=[2,4,6,8,10,12] this
+  # is 6 (one episode per interleaved eval week).
+  n_eval_episodes: 6
   # Train/eval partitions are per-use-case defaults in config/sim_params/*.yaml
   # (e.g. 3cs-40agv-14pt-wepa.yaml, 4cs-7agv-2pt-cross.yaml).
   # Overfit mode: same partitions for train and eval
   # CrossStacks: [0,1] (both partitions)
-  # WePaStacks: temporal split, train=[1..6], eval=[9..11] (full weeks only)
+  # WePaStacks: interleaved split, train=[1,3,5,7,9,11], eval=[2,4,6,8,10,12]
+  # (12 usable weeks; pt=0 and pt=13 partial weeks excluded).
   use_wandb: false  # Set true for WandB logging
   feature_list: [
 #                 "travel_time_retrieval_avg", # trouble

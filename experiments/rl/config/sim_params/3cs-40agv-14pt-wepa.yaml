@@ -24,9 +24,10 @@ sim_params:
   battery_capacity: 52
 
 # WEPAStacks default train/eval partitions (see docs/rl/wepastacks_battery_management.md).
-# Chronological split over the 11 full weeks (pt=1..11); pt=0 and pt=13 are
-# partial weeks (596 / 18833 orders) and are excluded.  Train on weeks 2-7,
-# eval on held-out later weeks 10-12 (temporal gap weeks 8-9).
+# Temporal interleave over the 12 usable weeks (pt=1..12); pt=0 and pt=13 are
+# partial weeks (596 / 18833 orders) and are excluded.  Both train and eval
+# span the full workload range (28-37 K orders/week) so the charging policy
+# learns to adapt to workload level instead of only heavy weeks.
 experiment:
-  t_pt: [1, 2, 3, 4, 5, 6]
-  e_pt: [9, 10, 11]
+  t_pt: [1, 3, 5, 7, 9, 11]
+  e_pt: [2, 4, 6, 8, 10, 12]
