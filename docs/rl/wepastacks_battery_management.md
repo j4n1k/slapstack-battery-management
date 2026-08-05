@@ -38,17 +38,107 @@ and `experiments/rl/config/sim_params/3cs-40agv-14pt-wepa.yaml`.
 
 ## Partitions
 
-14 partitions (indices 0–13), split by calendar week with
-`partition_by_week=True`.
+The use case is a continuous order stream of **411 830 orders over ~88.6 days**
+(`use_cases/wepastacks_bm/2_orders.json`, calendar weeks 1–14), split into 14
+non-overlapping weekly partitions (`partition_by_week=True`).  One partition
+is loaded per RL episode; `SlapEnv.reset()` cycles the partition list.
 
-| Partition | Orders | Notes |
-|-----------|--------|-------|
-| pt=0 | 596 | too short for battery depletion — avoid for RL |
-| pt=3 | 37 134 | primary training partition |
-| pt=6 | 33 250 | training partition |
-| pt=12 | 29 108 | training partition |
+| Partition | Week | Orders | Time span | Note |
+|-----------|------|--------|-----------|------|
+| pt=0  | 1  | 596   | 4.9 h  | partial week — too short for battery depletion |
+| pt=1  | 2  | 31 691 | ~164 h | full week |
+| pt=2  | 3  | 34 610 | ~165 h | full week |
+| pt=3  | 4  | 37 134 | ~165 h | full week (largest) |
+| pt=4  | 5  | 36 978 | ~164 h | full week |
+| pt=5  | 6  | 36 668 | ~167 h | full week |
+| pt=6  | 7  | 33 250 | ~168 h | full week |
+| pt=7  | 8  | 32 453 | ~161 h | full week |
+| pt=8  | 9  | 28 102 | ~157 h | full week (smallest full week) |
+| pt=9  | 10 | 30 229 | ~155 h | full week |
+| pt=10 | 11 | 31 837 | ~158 h | full week |
+| pt=11 | 12 | 30 341 | ~159 h | full week |
+| pt=12 | 13 | 29 108 | ~159 h | full week |
+| pt=13 | 14 | 18 833 | 63 h   | partial week (stream end) |
 
-Wall time per episode: 57–158 s depending on policy and partition.
+RL decisions ≈ order count per episode, so full weeks are ~28–37 K-step
+episodes.  **Every episode cold-starts**: all 40 AGVs reset to battery 100
+(`core_state_agv_manager.py:38`) and the warehouse to that week's initial
+fill level.
+
+### Training/eval partition design (default in `3cs-40agv-14pt-wepa.yaml`)
+
+Current default: `t_pt=[1,2,3,4,5,6]` (weeks 2–7), `e_pt=[9,10,11]`
+(weeks 10–12).  Rationale:
+
+* **Chronological split.**  Train on an early contiguous block, evaluate on
+  strictly later held-out weeks, leaving a temporal gap (weeks 8–9).  This
+  matches deployment on unseen future weeks.  The previous
+  `t_pt=[0,3,6,12]` / `e_pt=[1,2,5]` interleaved training and eval weeks.
+* **Exclude partial weeks.**  pt=0 (596 orders, ~0.6 % of training steps, no
+  battery depletion) and pt=13 (18 833 orders) are excluded from both train
+  and eval.  pt=0's episode return (~65 s) is wildly off-scale versus full
+  weeks (~500–1500 s) and polluted the value function.
+* **Per-week reporting.**  Week-to-week service time varies by ~2.7× for the
+  same policy, so eval must report per-week results on several held-out
+  weeks, model vs the same fixed baselines on identical seeds.
+
+**Validity caveat — cold start.**  Weekly episodes isolate battery behavior
+from the stream: the fleet always enters an episode fully charged, so the
+policy never sees battery carryover from the previous week.  Baselines face
+the same cold start (the model-vs-baseline comparison is fair), but the
+per-week conclusions may not transfer to continuous deployment.
+
+**Continuous-stream check (removed).**  The check ran consecutive eval weeks
+(9→10→11, seed 56513) twice per policy — a *chain* that injected the battery
+levels left at the end of each week into the next week's reset and an
+*independent* run where each week cold-starts at battery 100.
+
+> **INVALIDATED (2026-08-05).**  The chain/indep numbers below were produced by
+> the removed `experiments/rl/continuous_stream_battery_carryover.py`, which
+> used `compare_model_vs_baselines.run_episode`.  That harness's telemetry
+> called `AgvManager.get_charging_station`, which **removes** the selected
+> station from `free_charging_stations` without restoring it, corrupting
+> charging-station assignment for the rest of every episode.  All RL-mode
+> numbers from that harness — including the tables in this section and in
+> "Model vs fixed-policy baselines" below — are **invalid**.  The cold-start
+> caveat itself is independent of those numbers and stands; the magnitude of
+> the chain-vs-independent effect must be re-established with the canonical
+> heuristic runner (`experiments/rl/charging_strategy_compare.py`) and the
+> trainer's own eval before any conclusion is retained.
+
+| week | model chain | model indep | fixed_th_20_40 chain | fixed_th_20_40 indep |
+| ---- | ----------: | ----------: | -------------------: | -------------------: |
+| 9    | 1238.9 s    | 1238.9 s    | 1233.6 s             | 1233.6 s             |
+| 10   | 1198.5 s    | 1005.6 s    | 1166.9 s             | 1073.2 s             |
+| 11   | 749.5 s     | 688.0 s     | 894.0 s              | 823.2 s              |
+
+> Numbers above are INVALID (see note).  Week 9 equality was a sanity check
+> (carryover only starts at week 10); the claimed ~9 % chain-vs-independent
+> penalty and the conclusion that per-week reset is *mildly optimistic* rest
+> on the invalid numbers and must be re-verified.  The "Inventory is already
+> ground truth" and "n_steps sizing" notes below are unaffected.
+
+**Inventory is already ground truth.**  The partitions' `partitions/{k}_partition_fill_lvl.json`
+are per-SKU pallet-count snapshots at the end of week k, produced by replaying
+the real order stream (delivery +1 / retrieval −1), not by simulation
+(`interface_templates.py:431-450`).  Weekly episodes therefore start from the
+authentic end-of-week inventory; carrying over the simulation's own
+(approximate) inventory would propagate sim error.  Only *storage placement*
+(which pallet at which location) is regenerated by the storage strategy at
+each reset, and there is no data snapshot for it — preserving it would require
+running the simulation continuously, which is what the chain mode approximates
+for battery while keeping ground-truth inventory.
+
+**`n_steps` sizing.**  `n_steps` (default 131072 in `ppo_wepa.yaml`) should be
+a small multiple of the largest full week so each rollout contains several
+complete episodes.  Episode length ≈ order count, so the rule is:
+`n_steps ≈ 3–4 × max(len(partitions/{pt}_partition_orders.json) for pt in t_pt)`,
+computable directly from the training partitions.  For `t_pt=[1..6]` the
+largest week is pt=3 (37 134 orders) ⇒ 3–4× ≈ 111–149 K, hence 131072
+(~3.5 complete episodes).  49152 would yield ~1.3–1.7 episodes per rollout and
+leave one episode truncated at the buffer boundary (GAE-bootstrapped at
+γ=1.0 over a ~30 K-step tail).  See `model/ppo_wepa.yaml`
+(`model.agent.model_params.n_steps`), read by `trainer.py:357`.
 
 ## Action Space and Charging Thresholds
 
@@ -165,11 +255,12 @@ The trade-off is **asymmetric**, not U-shaped.  It varies by partition:
 
 ## Training Setup
 
-**Recommended training partitions**: pt=3 (37 134 orders, 82–158 s) and
-pt=12 (29 108, 66–113 s) — both show a clear proactive-charging benefit.
-pt=6 (33 250, 72–122 s) has no proactive-charging benefit (emergency-only is
-best) but is still valid for held-out evaluation.  Avoid pt=0 (596 orders, too
-short for battery depletion).
+**Recommended training/eval partitions** (default in
+`3cs-40agv-14pt-wepa.yaml`): chronological split `t_pt=[1,2,3,4,5,6]`
+(weeks 2–7), `e_pt=[9,10,11]` (weeks 10–12) — see "Training/eval partition
+design" above.  The older recommendation of training on pt=3/pt=12 and
+evaluating on pt=6 (all within weeks 4–13) is superseded: it interleaved
+train and eval weeks and included the partial week pt=0.
 
 **Baselines to beat**:
 - pt=3: emergency-only (864 s), `HighLow(20,40)` (570 s).
@@ -312,6 +403,163 @@ The trained model was evaluated on pt=3 (training partition), pt=6, and pt=12
   same partition) completed all orders.  This discrepancy suggests a
   difference in env setup between the trainer and the diagnostic module.
 
+## PPO Training Results (2M steps, 4 training partitions, 2026-08-04)
+
+Follow-up training on `t_pt=[0,3,6,12]` with the 9-threshold action space
+`[0,30,40,50,60,70,80,90,100]` (reward setting 8, MaskablePPO, γ=1.0).
+Held-out eval partitions `e_pt=[1,2,5]` (verified in
+`outputs/2026-08-04/15-21-34/logs/eval/eval_results.jsonl`; all 4 eval
+episodes completed with 0 unfinished orders).  Best model:
+`experiments/rl/logs/20260804_152134_3cs-40agv-14-wepastacks_bm/PPO/best_model.zip`.
+
+Training trajectory (TensorBoard): `operational/charge_action_fraction`
+decayed from ~0.50 to ~0.07; `min_selected_agv_battery` ended at 18.2.
+Eval mean service time at 524K/1048K/1573K steps: 1119 s / 808 s / 736 s.
+
+### Model vs fixed-policy baselines on held-out partitions
+
+> **INVALIDATED (2026-08-05).**  This comparison was produced by the removed
+> `experiments/rl/compare_model_vs_baselines.py`, whose `run_episode`
+> telemetry called `AgvManager.get_charging_station` — a **consuming** call
+> that removes the selected station from `free_charging_stations` and only
+> re-adds it on release.  Using it for per-decision diagnostics drained the
+> free-CS set and changed the charging-station assignment for the rest of each
+> episode.  Every RL-mode number from that harness (the tables below, the
+> charging-behavior analysis, and the findings) is **invalid**.
+>
+> The canonical heuristic runner is `experiments/rl/charging_strategy_compare.py`
+> (actual `ChargingStrategy` classes, non-RL mode); the model is evaluated by
+> the trainer's own eval (`eval_results.jsonl`).  This section must be
+> regenerated with those before any comparison is trusted.
+
+Table retained for provenance only — numbers INVALID:
+
+| Partition | Model (2M) | Emergency-only | FixedTh(20,40) | HighLow(20,40) | Always-charge |
+|-----------|------------|----------------|----------------|----------------|---------------|
+| pt=1 | **471.5** | 971.8 | 474.7 | 519.7 | 16199.3 |
+| pt=2 | 774.5 | **539.9** | 750.2 | 585.2 | — |
+| pt=5 | 1283.3 | 1325.5 | 1459.5 | **1114.5** | — |
+
+> The interpretation paragraph and the two subsections below ("Charging
+> behavior" and "Findings") are all derived from the INVALID table above and
+> are therefore INVALID too.  They are retained only as provenance of what was
+> once claimed; do not reuse their conclusions until the comparison is
+> regenerated with `experiments/rl/charging_strategy_compare.py` and the
+> trainer's eval.
+
+### Charging behavior (does the 2M model degenerate to never-charge?) [INVALID — see above]
+
+No.  The model charges 6–10 % of decisions (pt=1: 9.6 %, pt=2: 7.7 %,
+pt=5: 6.3 %) — *more* than the 200K model's ~3 %.  The dominant voluntary
+charge is a proactive top-up to 60 % when battery reaches ~57–58 %
+(pt=1: 2001 charges to target 60, mean battery 57.3 %; mode target 60 across
+all partitions).  The remaining charges happen below 20 % battery (mask-forced
+or emergency).  Median per-decision charge duration on pt=1 is 35 s — mostly
+short top-ups — while FixedTh(20,40) performs fewer, longer charges (median
+493 s).  The model also spends more total charging time than the fixed
+baselines on every partition (pt=1: 1.48M s vs 1.25M s for FixedTh(20,40)).
+
+### Findings [INVALID — derived from the invalid tables above]
+
+1. The 2M model learned a **more aggressive proactive strategy** than the
+   200K model (top-up to 60 % vs charge at ~20 %), and it is not
+   degenerate to never-charging.
+2. The extra charging **does not pay off on most held-out partitions**:
+   the model beats simple baselines only on pt=1 and only marginally, and is
+   worst-of-all on pt=2.  Unlike HighLow(20,40), the model does not reduce
+   charging when the workload is light, which is exactly where the overhead
+   shows up (pt=2).
+3. All episodes (model and baselines) completed all orders; service-time
+   differences are real operational differences, not completion artifacts.
+
+### Learning-behavior analysis (2M run, training logs)
+
+Analysis of the full TensorBoard trajectory of the 2026-08-04 2M run
+(`experiments/rl/logs/agv_charging_rl_PPO_20260804_152134_3cs-40agv-14-wepastacks_bm_1/`).
+This section is about *how* the policy learned, not operational performance.
+
+**Confirmed bug — inverted learning-rate schedule.**  `trainer.py:228`
+(`_lr_schedule`) treats the SB3 argument as *progress* (0 → 1), but
+MaskablePPO passes *progress_remaining* (1 → 0).  The observed
+`train/learning_rate` matches the inverted curve exactly: it rises from
+4.65e-07 at the first update (step 98304) to 2.996e-04 at step 1966080, then
+drops to 2.54e-04 at the final update (step 2015232, the "warmup" branch at
+progress_remaining = 0.01696).  The intended warmup-then-cosine-anneal runs
+backwards.  Consequences:
+
+* The effective LR is below 1e-5 for the first ~450 K steps and below 1e-4
+  until ~1 M steps — the first ~40 % of training is effectively a no-op.
+  `train/approx_kl` reflects this: ~1e-6 to 1e-4 until step ~300 K, only
+  reaching ~0.01 around step 442 K when the LR finally grows.
+* The "annealing" phase is the end of training, where the schedule instead
+  runs its linear warmup, so the final steps use the *highest* LR of the run.
+  This is the opposite of stable convergence.
+* The policy improvements that do occur (eval 1119 → 808 → 736 s) all
+  happened while LR was low-to-moderate; the fix is to consume
+  `progress_remaining` (`progress = 1 - progress_remaining`) and re-run.
+
+**Convergence.**  `train/explained_variance` rises 0.03 → 0.98 and
+`train/value_loss` falls 22.3 → ~0.7–1.8, so the critic fits the
+return structure well.  The value loss is still declining slowly at 2 M
+steps (final 0.68), so training is close to but not fully converged.
+`train/clip_fraction` stays 0.01–0.026 (one 0.1 spike at ~1.72 M) and
+`approx_kl` ~0.001–0.004 — healthy update sizes once the LR is active.
+`rollout/ep_rew_mean` (−7326 → −1415) is a *trailing* average: with ~80
+episodes over 2 M steps (episode ≈ partition length, mean 25 K) the SB3
+100-episode buffer holds essentially the whole run, so it mixes early and
+late episodes and is a poor convergence signal.  The clean signals are
+`eval/mean_service_time` and the per-episode `episode/average_service_time`.
+
+**Exploration and determinism.**  Initial `train/entropy_loss` is −0.694 ≈
+−ln(2): at full battery the mask leaves exactly two valid actions
+({don't-charge, charge-to-100}), so the policy starts uniform.  Entropy
+decays to ~−0.25…−0.35 over training while `operational/charge_action_fraction`
+collapses 0.50 → 0.07–0.09 and `operational/mean_selected_agv_battery` falls
+98 → 65 (min reaches ~18, right at the mask-forced-charge boundary).  The
+policy becomes near-deterministic "don't charge"; with a binary dominant
+choice, the `ent_coef=0.01` bonus keeps only residual entropy.  The
+charge-fraction collapse is the main driver of reward improvement (less
+idle-charging overhead), which is why eval service time improves even while
+entropy falls.
+
+**Partition duty cycle.**  Training cycles `t_pt=[0,3,6,12]` (partition
+sizes 596 / 37134 / 33250 / 29108 decisions).  Each 49152-step rollout fits
+~1.5–2 episodes, so the environment resets roughly 40 times per 2 M steps.
+The training-time distribution over partitions is uniform in *episodes* but
+skewed in *steps* toward the large partitions (pt=3/6/12 dominate, pt=0
+contributes only ~0.6 % of steps).  Because SB3's `episode/*` TensorBoard
+logging overwrites the dict per rollout, only the *last completed episode in
+each window* is recorded — pt=12 (29108) never completes as the last episode
+of a window, so it appears in **no** `episode/*` series.  Its learning signal
+still enters GAE/training, but its per-episode metrics are invisible in TB.
+The recorded `episode/*` series is dominated by pt=3/pt=6 with occasional
+pt=0 (596-order) episodes; per-episode service time for pt=3 improves
+7327 → 632 s and for pt=6 4086 → 557 s across training.
+
+**Reward alignment.**  `episode/flow_time_identity_error` ≈ 0 (≤ 1e-5) and
+`eval/mean_reward == eval/mean_service_time_seconds` at all three eval
+checkpoints, so the incremental flow-time reward integrates to −avg service
+time as designed (`docs/rl/flow_time_reward.md`).  The reward is normalized
+per episode by that episode's order count (`output_converters.py:1063-1069`,
+reset at `interface.py:364-365`), keeping per-step reward scale comparable
+across partitions of very different size.
+
+**Interpretation and recommendations.**
+
+* The inverted LR schedule is the strongest candidate for why the model did
+  not reach better performance: it wasted the first ~40 % of the run at LR ≈ 0
+  and then trained at its highest LR at the very end instead of converging
+  slowly.  Fixing the schedule and re-running is a higher-value step than
+  more hyperparameter tuning.
+* Value loss still declining and eval improving monotonically at 2 M steps
+  argue that more training (after the LR fix) should continue to help.
+* The near-deterministic late-charging policy is a plausible local optimum of
+  the flow-time reward on the *training* partitions; the operational finding
+  that it loses to HighLow(20,40) on pt=5 (see above) is consistent with the
+  policy trading idle-charging overhead against depletion risk without a
+  workload-adaptive trigger.  This is a reward/objective question, not an
+  optimizer bug.
+
 ## PPO Model Behavior Analysis (200K model, pt=3/6/12)
 
 Detailed analysis using `experiments/rl/analyze_model_behavior.py`.  The
@@ -441,10 +689,10 @@ where proactive charging matters.
 | `experiments/rl/config/sim_params/3cs-40agv-14pt-wepa.yaml` | WEPAStacks sim params |
 | `experiments/rl/config/model/ppo_wepa.yaml` | WEPAStacks PPO hyperparams |
 | `experiments/charging_comparison/charging_threshold_cmp_wepastacks_bm.py` | Non-RL comparison script (correct params reference) |
-| `experiments/diagnose_tradeoff.py` | Diagnostic module (`make_wepastacks_params`, `WEPA_THRESHOLDS`) |
+| `experiments/diagnose_tradeoff.py` | Diagnostic module (`make_wepastacks_params`, `WEPA_THRESHOLDS`, `run_episode_with_strategy`) |
 | `experiments/run_wepastacks_diag.py` | WEPAStacks diagnostic runner |
 | `experiments/rl/logs/20260803_114033_3cs-40agv-14-wepastacks_bm/PPO/best_model.zip` | Trained PPO model (200K steps, pt=3) |
 | `experiments/rl/analyze_model_behavior.py` | General model behavior analysis script |
-| `experiments/rl/evaluations/model_behavior/` | Per-decision CSV telemetry (decisions + fleet) |
+| `experiments/rl/charging_strategy_compare.py` | Canonical heuristic runner (real `ChargingStrategy` classes, non-RL mode) |
 | `1_environment/slapstack/slapstack/use_cases/wepastacks_bm/` | Layout and partition data |
 | `docs/research/_lion__wepa_bm_2025_camready.md` | WEPAStacks battery management paper |

@@ -54,8 +54,6 @@ confirm), **X** = configuration inconsistency, **M** = maintainability.
   `max_episode_steps` is reached. Keep existing behavior as default to
   avoid changing paper semantics until characterized.
 
----
-
 ## Suspected defects (S) — need a test to confirm
 
 ### S4 — AGV counter desync
