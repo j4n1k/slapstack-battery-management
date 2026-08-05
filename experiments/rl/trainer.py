@@ -225,16 +225,16 @@ def make_env(sim_params, log_frequency, nr_zones, logfile_name, log_dir, partiti
     return _init
 
 
-def _lr_schedule(initial_lr: float, total_timesteps: int,
-                 warmup_frac: float = 0.02):
+def _lr_schedule(initial_lr: float, warmup_frac: float = 0.02):
     """Linear warmup + cosine annealing LR schedule.
 
-    Warmups over the first ``warmup_frac`` of training, then anneals
+    SB3 calls the schedule with ``progress_remaining`` (1.0 at start, 0.0 at
+    end).  Warmups over the first ``warmup_frac`` of training, then anneals
     following a cosine curve back to ~0 for stable convergence.
     """
-    warmup_steps = int(total_timesteps * warmup_frac)
 
-    def schedule(progress: float) -> float:
+    def schedule(progress_remaining: float) -> float:
+        progress = 1.0 - progress_remaining
         if progress < warmup_frac:
             # Linear warmup
             return initial_lr * (progress / warmup_frac)
@@ -344,7 +344,7 @@ def main(cfg: DictConfig):
     # Create agent
     mp = cfg.model.agent.model_params
     if cfg.model.agent.name == "PPO":
-        lr_schedule = _lr_schedule(mp.learning_rate, cfg.experiment.total_timesteps)
+        lr_schedule = _lr_schedule(mp.learning_rate)
         env = ActionMasker(env, mask_fn)
         eval_env = ActionMasker(eval_env, mask_fn)
         model = MaskablePPO(

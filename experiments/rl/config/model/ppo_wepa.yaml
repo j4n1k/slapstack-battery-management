@@ -1,9 +1,10 @@
 agent:
   name: "PPO"
   model_params:
-    # WePaStacks: ~37000 steps/episode (pt=3).  Need n_steps > episode length
-    # so each rollout captures at least one terminal state for value learning.
-    n_steps: 49152
+    # WePaStacks: ~28-37K steps/episode for full weeks.  n_steps should be
+    # 3-4x the largest training week (pt=3, 37134 orders) so each rollout
+    # contains several complete episodes (see docs/rl/wepastacks_battery_management.md).
+    n_steps: 131072
     batch_size: 512
     n_epochs: 4
     learning_rate: 3e-4
@@ -23,5 +24,4 @@ agent:
     normalize_obs: true
     normalize_reward: false
     checkpoint_freq: 262144
-    log_interval: 49152
-    eval_freq: 262144
+    log_interval: 131072

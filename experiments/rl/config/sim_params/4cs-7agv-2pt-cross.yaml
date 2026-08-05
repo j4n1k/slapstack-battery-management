@@ -26,3 +26,8 @@ sim_params:
   resetting: true
   verbose: false
   battery_capacity: 100
+
+# CrossStacks default train/eval partitions (both partitions; overfit mode).
+experiment:
+  t_pt: [0, 1]
+  e_pt: [0, 1]

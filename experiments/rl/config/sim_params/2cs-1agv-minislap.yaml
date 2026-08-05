@@ -19,4 +19,9 @@ sim_params:
   partition_by_day: false
   interrupt_charging_mode: false
 
+# Minislap default train/eval partitions (single partition).
+experiment:
+  t_pt: [0]
+  e_pt: [0]
+
 

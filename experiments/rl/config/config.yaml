@@ -10,13 +10,18 @@ experiment:
   model_path: "./best_model/best_model_R1.zip" # path to load trained model from
   log_dir: "./logs"
   total_timesteps: 200000  # Start with 200K for testing, then 2M+ for full training
-  eval_freq: 65536
-  n_eval_episodes: 4
+  # eval_freq must be a multiple of n_steps so evals land on rollout
+  # boundaries (e.g. 262144 = 2 rollouts at n_steps=131072 for WEPA).
+  eval_freq: 262144
+  # Must equal len(e_pt): eval episodes are deterministic for a given
+  # (seed, partition, policy), so repeats add no information and would only
+  # re-weight the best-model-selection mean.  For e_pt=[9,10,11] this is 3.
+  n_eval_episodes: 3
+  # Train/eval partitions are per-use-case defaults in config/sim_params/*.yaml
+  # (e.g. 3cs-40agv-14pt-wepa.yaml, 4cs-7agv-2pt-cross.yaml).
   # Overfit mode: same partitions for train and eval
   # CrossStacks: [0,1] (both partitions)
-  # WePaStacks overfit: [0..13] | Temporal split: train=[0..9], eval=[10..13]
-  t_pt: [0, 1]
-  e_pt: [0, 1]
+  # WePaStacks: temporal split, train=[1..6], eval=[9..11] (full weeks only)
   use_wandb: false  # Set true for WandB logging
   feature_list: [
 #                 "travel_time_retrieval_avg", # trouble
