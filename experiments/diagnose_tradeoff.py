@@ -251,7 +251,8 @@ def run_episode(env, policy_fn, label=""):
     }
 
 
-def run_episode_with_strategy(env, charging_strategy, label=""):
+def run_episode_with_strategy(env, charging_strategy, label="",
+                              max_decisions=None):
     """Run an episode using an actual ChargingStrategy class (non-RL mode).
 
     Unlike run_episode (which uses RL action indices), this runs the env
@@ -275,6 +276,8 @@ def run_episode_with_strategy(env, charging_strategy, label=""):
     t0 = time.time()
 
     while not done:
+        if max_decisions is not None and n_total_actions >= max_decisions:
+            break
         state = env.core_env.state
         decision_mode = env.core_env.decision_mode
 
