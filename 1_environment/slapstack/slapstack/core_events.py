@@ -1017,6 +1017,9 @@ class Charging(Event):
         self.cs_pos = charging_event_travel.last_node
         self.charging_duration = charging_duration
         self.intercepted = False
+        # Set once the event has released its booking and advanced the queue,
+        # so a duplicate heap pop cannot re-run forced_handle (known-issues C13).
+        self.completed = False
         # TODO ensure AMRs don't overlap at charging station
 
     def check_time_elapsed(self, state: 'State'):
@@ -1085,11 +1088,20 @@ class Charging(Event):
         return travel, next_charging_event
 
     def handle(self, state: 'State', core=None):
+        if self.completed:
+            # Duplicate heap pop: this event already released its booking and
+            # advanced the queue (known-issues C13).  Re-running forced_handle
+            # would release a no-longer-booked AGV and pop the wrong queue
+            # entry.  Report loudly and skip instead of corrupting state.
+            print(f"[DESYNC] charging event for agv {self.agv_id} at "
+                  f"cs {self.cs_pos} fired twice")
+            return EventHandleInfo(False, None, None, None, None)
         if not self.intercepted:
             super().handle(state)
             agv = state.agv_manager.agv_index[self.agv_id]
             target_battery = (self.charging_duration * state.agv_manager.charging_rate) + agv.battery
             travel, charging_event = self.forced_handle(state, target_battery)
+            self.completed = True
             return EventHandleInfo(False, travel, travel, None,
                                    None, charging_event)
         else:

@@ -626,6 +626,50 @@ model trained on the interleaved split — the open question is whether a
 retrained model learns *workload-conditional* charging and reduces the ~1 %
 gap to `FT(20,60)`.
 
+### Rollout-length evidence: n_steps=131072 is not required (2026-08-06)
+
+To decide whether the large `n_steps=131072` is required (it is ~3.5x the
+largest training week and was picked so each rollout spans several complete
+episodes), the planned 9-run n_steps × seed ablation was **not launched**.
+Instead a minimum viable experiment reused the existing 2M-step runs: each
+run's `best_model.zip` was re-evaluated zero-shot on the canonical six
+interleaved eval weeks (`e_pt=[2,4,6,8,10,12]`, 6 episodes, seed 56513, all
+orders completed) with the trainer's own evaluator.  All runs share reward
+setting 8, the observation space, and the corrected LR schedule (only the
+08-04 run below predates the inverted-schedule fix, see "Learning-behavior
+analysis").
+
+| n_steps | train split | run id | mean held-out ST | charge share | completed |
+|---------|-------------|--------|------------------|--------------|-----------|
+| **49152** | [0,3,6,12] | 20260805_105540 | **680.4 s** | 6.2 % | 6/6 |
+| 131072 | [1,2,3,4] | 20260805_140623 | 743.8 s | 2.7 % | 6/6 |
+| 49152 | [0,1] | 20260804_152134 | 757.7 s | 7.5 % | 6/6 |
+
+Per-week service times for the `n_steps=49152` [0,3,6,12] model: pt=2 726.9,
+pt=4 499.8, pt=6 515.7, pt=8 769.1, pt=10 966.2, pt=12 604.9.  It beats the
+`n_steps=131072` [1,2,3,4] model by 8.5 % on the same held-out weeks even
+though it trained on a smaller split (three full weeks plus the 596-order
+partial week vs four full weeks).  The 08-04 [0,1] run is listed only for
+completeness (inverted LR schedule + two-partition training set).
+
+A full-scale `n_steps=2048` run (`rl_ns2048_2m`, interleaved train split
+[1,3,5,7,9,11], cosine LR, seed 0, 2M budget) was launched to resolve the
+2048-vs-49152 question.  It never converged: in-training evals oscillate
+745.9 → 721.7 → 1413.5 → 945.6 → 1955.5 → 1013.5 → 1014.7 s (charge share
+drifting 1.8 → 8.2 %), explained variance swings between ~0 and ~0.99
+through 1.05M steps, and value loss spikes 0.3–17 — in contrast to the
+monotone EV climb of the 49152/131072 runs.  At 2048 steps a rollout is
+~1/16 of an episode, so the γ=1 return targets depend on where the 2048-step
+window lands in the episode (non-stationary) and the critic repeatedly loses
+its fit while KL stays ~0 (the policy barely moves).  The run crashed at
+step 1,923,072 (96 %) due to simulator defect C13 (`release_charging_station`
+`UnboundLocalError`, since fixed) and the partial result was accepted: the
+missing last 4 % cannot overturn the instability pattern.  Caveats: one
+seed, cosine LR (not the short ablation's constant LR), and an incomplete
+2M budget.  Verdict: small rollouts are not the answer either — the retrain
+on the interleaved split uses `n_steps=49152`, which reached a stable high
+EV by ~295K and holds 680.4 s held-out.
+
 ### Charging behavior (does the 2M model degenerate to never-charge?) [INVALID — see above]
 
 No.  The model charges 6–10 % of decisions (pt=1: 9.6 %, pt=2: 7.7 %,

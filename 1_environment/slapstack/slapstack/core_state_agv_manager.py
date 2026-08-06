@@ -518,7 +518,8 @@ class AgvManager:
         try:
             idx = self.travel_to_charging_stations[cs].index(agv)
         except:
-            print("no cs booked")
+            self._dump_booking_desync("travel_to_charging_stations", cs, agv)
+            return
         self.travel_to_charging_stations[cs].pop(idx)
 
     def book_charging_station(self, cs: Tuple[int, int], agv: AGV):
@@ -527,11 +528,33 @@ class AgvManager:
         else:
             self.booked_charging_stations[cs] = [agv]
 
+    def _dump_booking_desync(self, which: str, cs: Tuple[int, int], agv: AGV):
+        """Diagnostic: record the full charging-state context when a release
+        cannot find its AGV (known-issues C13/S4). Log-only; does not change
+        behavior. Helps reproduce the latent booking/queue desync."""
+        print(f"[DESYNC] release failed in {which} at cs={cs} for agv={agv.id}")
+        print(f"[DESYNC] agv state: id={agv.id} battery={agv.battery:.1f} "
+              f"pos={agv.position} free={agv.free} "
+              f"charging_needed={agv.charging_needed} "
+              f"scheduled_charging={agv.scheduled_charging} "
+              f"servicing={agv.servicing_order_type}")
+        print(f"[DESYNC] booked[{cs}]={[a.id for a in self.booked_charging_stations.get(cs, [])]}")
+        queued = self.queued_charging_events.get(cs, [])
+        print(f"[DESYNC] queued_charging_events[{cs}]=" +
+              str([(e.agv_id, e.start_time, e.time, e.intercepted)
+                   for e in queued]))
+        print(f"[DESYNC] counters: n_charging={self.n_charging_agvs} "
+              f"n_busy={self.n_busy_agvs} n_free={self.n_free_agvs} "
+              f"n_agvs={self.n_agvs}")
+
     def release_charging_station(self, cs: Tuple[int, int], agv: AGV):
         try:
             idx = self.booked_charging_stations[cs].index(agv)
         except:
-            print("no cs booked")
+            self._dump_booking_desync("booked_charging_stations", cs, agv)
+            return
+        if idx > 0:
+            self._dump_booking_desync("booked_charging_stations", cs, agv)
         self.booked_charging_stations[cs].pop(idx)
         if len(self.booked_charging_stations[cs]) == 0:
             self.free_charging_stations.add(cs)

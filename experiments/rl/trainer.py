@@ -347,7 +347,10 @@ def main(cfg: DictConfig):
     # Create agent
     mp = cfg.model.agent.model_params
     if cfg.model.agent.name == "PPO":
-        lr_schedule = _lr_schedule(mp.learning_rate)
+        if getattr(mp, "lr_schedule", "cosine") == "constant":
+            lr_schedule = mp.learning_rate
+        else:
+            lr_schedule = _lr_schedule(mp.learning_rate)
         env = ActionMasker(env, mask_fn)
         eval_env = ActionMasker(eval_env, mask_fn)
         model = MaskablePPO(
@@ -365,6 +368,7 @@ def main(cfg: DictConfig):
                             max_grad_norm=mp.max_grad_norm,
                             gae_lambda=mp.gae_lambda,
                             gamma=mp.gamma,
+                            seed=getattr(mp, "seed", None),
                             policy_kwargs=dict(
                                 net_arch=mp.policy_kwargs.net_arch,
                                 optimizer_class=AdamW,
@@ -444,7 +448,8 @@ def main(cfg: DictConfig):
 
     checkpoint_callback = CheckpointCallback(
         save_freq=mp.checkpoint_freq,
-        save_path=os.path.join(BASE_DIR, cfg.experiment.log_dir, "checkpoints"),
+        save_path=os.path.join(BASE_DIR, cfg.experiment.log_dir, "checkpoints",
+                               cfg.experiment.id),
         name_prefix="rl_model",
     )
     operational_callback = OperationalMetricsCallback(verbose=0)

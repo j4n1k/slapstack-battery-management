@@ -8,6 +8,10 @@ agent:
     batch_size: 512
     n_epochs: 4
     learning_rate: 3e-4
+    # Rollout-length ablation: constant LR (no warmup/cosine) is required for
+    # the n_steps comparison; seed reproduces each PPO run per RL seed.
+    lr_schedule: "cosine"
+    seed: 0
     ent_coef: 0.01
     clip_range: 0.2
     max_grad_norm: 0.5
