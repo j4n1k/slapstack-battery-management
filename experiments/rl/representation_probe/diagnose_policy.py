@@ -12,11 +12,18 @@ Reports, in normalized (per-decision) units:
   - the immediate-downtime gap of the chosen target (80) vs the cheapest
     legal charge target (40) and vs the model's predicted best legal action;
   - how the gap splits across workload regimes (utilization, CS queue,
-    free-CS availability): the queue wait is common to both choices and
-    cancels, so the regime dependence comes from the interrupt threshold
-    (core.py:423) truncating targets >= 50 exactly when the system is busy,
-    plus the per-decision normalization dividing by total downtime;
+    free-CS availability);
   - agreement with the model's predicted best action.
+
+Interpretation caveats (stated in the output JSON and in docs): the true
+normalized chosen-vs-best gap is 1.0 BY CONSTRUCTION at these must-charge
+decisions (legal set = charge targets only; downtime monotone in target;
+labels min-max normalized over legal actions), so the reported 0.37-0.40
+numbers are the model's biased-low extrapolation at a battery regime with a
+single training label, NOT a measured cost.  The regime buckets are in-sample
+model behavior, not a validated effect.  Only the absolute-second penalties
+from the labels (908 s completed / 234 s interrupted for 80-vs-40, and the
+36/61 interrupt-truncation signature) are label-verified.
 
 Caveat (stated in the output and in docs): the downtime label is the focal
 AMR's IMMEDIATE out-of-service time after the injected action. It does not
@@ -214,6 +221,13 @@ def run(labeled_path, decisions_path, out_dir):
             "predicted_best_action_dist": best_dist,
             "gap_by_regime": regime,
             "interrupt_truncation_signature": trunc,
+            "caveat": "normalized gap numbers are the model's extrapolation at "
+                      "battery<=20 (1 training label); the true normalized "
+                      "chosen-vs-best gap at must-charge decisions is 1.0 by "
+                      "construction (legal set = charge targets only, downtime "
+                      "monotone in target). Label-verified numbers: absolute "
+                      "80-vs-40 penalty 908 s completed / 234 s interrupted; "
+                      "36/61 truncation signature.",
             "labeled_overlap": {
                 "n": len(tp),
                 "mae": float(np.mean(err)) if len(tp) else None,

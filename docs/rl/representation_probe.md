@@ -206,50 +206,62 @@ top WEPA target 80%**, at battery 17.4-20.0; work is illegal at every one of
 these decisions (the AMR must charge), so the comparison is the chosen target
 vs the cheaper legal charge targets (40/50/60/70).
 
-On those 823 decisions (normalized units = fraction of the decision's
-legal-action spread):
+On those 823 decisions, the normalized gap is **1.0 by construction**: the
+labels are min-max normalized over the *legal* actions only
+(`normalize_costs`, `train_probe.py:59`); at a must-charge decision the legal
+set is exactly the charge targets 40-80 (work is illegal at battery <= 20,
+`interface.py:743`), and downtime is monotone non-decreasing in charge target
+(verified on the labels), so charge-to-40 is always the best legal action
+(normalized 0) and charge-to-80 always the worst (normalized 1). Hence:
 
-- **Agreement with the model's predicted-best action: 0%** — the model ranks
-  charge-to-40 as best in 815/823 and charge-to-50 in 8/823; it never prefers
-  charge-to-80. Immediate-downtime gap of the chosen 80 vs the cheapest legal
-  charge: **mean 0.37, median 0.40, p90 0.58**.
-- **The gap is concentrated where charging capacity is ample.** By CS queue
-  length: low 0.505 / mid 0.410 / high 0.195. By free-CS availability: low
-  0.214 / mid 0.408 / high 0.486. (Utilization and n-working-AGV buckets show
-  no monotone pattern.)
-- **Mechanism (corrected): the queue wait is common to both choices and
-  cancels; the load dependence comes from the interrupt threshold, plus the
-  normalization.** Travel and queue wait are identical for every charge target
-  from the same decision (same AMR, same station, same queue position), so they
-  cancel in the 80-vs-40 difference. What differs is pure charging time, and
-  the interrupt regime truncates it: with `interrupt_charging_mode=True`, a
-  charging AMR is sent back to work as soon as orders are queued and its
-  battery reached 50 (`core.py:423`). Charge-to-40 (battery 20→40) is below
-  that threshold and always completes; charge-to-80 completes only when the
-  system stays idle, and is cut short at 50 when it is busy. Measured in
-  absolute seconds on the 61 labeled fully-legal decisions: the 80-vs-40
-  penalty is **median 908 s** when the charge completes and **median 234 s**
-  when it is interrupted — and in the 36 interrupted decisions, targets 50/60/
-  70/80 are all indistinguishable (identical downtime), confirming the
-  truncation. So "busy" does not make charge-to-80 cheap via the wait; it
-  makes it *effectively charge-to-50* (10 battery-units more than 40, ~235 s).
-  The normalized gap additionally shrinks with load because it divides by the
-  total downtime including the wait. Practical consequence: the busy-time
-  choice is really 40 vs 50 (80 is capped at 50 anyway); the idle-time choice
-  of 80 vs 40 is ~908 s of extra charging for +40 battery units.
-- **Caveat: the gap is an upper bound, not a verdict.** The downtime label
-  counts only the focal AMR's IMMEDIATE out-of-service time; a charge to 40
-  leaves ~20 percentage-points of battery headroom instead of 60, so the AMR
-  recharges several times sooner, incurring that downtime again. The regime
-  pattern is nevertheless a concrete mechanism for target-choice costs, and it
-  suggests charging high when capacity is scarce (the extra energy is almost
-  free there) and low when capacity is ample — the opposite of a naive
-  "always top up".
-- **Validation caveat:** the stratified sample contains only 1 must-charge
-  decision, so direct labeled-overlap validation of the gap is underpowered.
-  The gap relies on the model's charge-shape prediction (held-out charge-only
-  R^2 0.69); the regime dependence comes from the same model, so it is an
-  in-sample mechanism, not a separately validated effect.
+- **"Charge-to-40 is the predicted best" (0% agreement) is trivially true and
+  not a learned insight** — a shorter charge is always a shorter immediate
+  downtime, so any monotone model ranks charge-to-40 first. The diagnostic's
+  number (model prefers 40 in 815/823) is consistent with the labels but adds
+  no information.
+- **The reported gap (mean 0.37, median 0.40, p90 0.58) and the regime
+  gradient (CS queue 0.505 -> 0.195; free-CS 0.214 -> 0.486) are the model's
+  extrapolations, not measured costs.** The predictor has exactly **1 training
+  label at battery <= 20** (the must-charge regime), so its charge-shape there
+  is extrapolated from higher-battery decisions where work (downtime 0) was the
+  legal minimum — and at that one overlap decision it predicts ~0.47 against a
+  true normalized gap of 1.0 (MAE 0.533). The 0.37-0.40 numbers are therefore
+  a biased-low extrapolation and must not be read as "the policy pays ~40% of
+  the option spread". Likewise the regime buckets are in-sample model behavior,
+  not a separately validated effect.
+
+What **is** label-verified, on the 61 labeled decisions with all charge targets
+legal (battery 19.9-99.6, same interrupt regime):
+
+- The 80-vs-40 penalty in **absolute seconds** is **median 908 s** when the
+  charge completes and **median 234 s** when it is interrupted. The 234-s
+  figure is the charge time for the ~10 battery units between 40 and the
+  interrupt threshold; the 908-s figure is the charge time for the full
+  40 units between 40 and 80.
+- The interrupt truncation is real: in 36/61 of those decisions, targets
+  50/60/70/80 all produce **identical** downtime, because with
+  `interrupt_charging_mode=True` a charging AMR whose battery reached 50 is
+  released back to work (`core.py:423`); the released AMR's battery is mapped
+  to its actual charging start time (`check_battery_charge`,
+  `core_events.py:1028`), which is what makes the four branches coincide.
+  Charge-to-40 (target < 50) is never interrupted and always completes.
+- Travel and queue wait are identical across the charge-target branches of a
+  decision (same AMR, station, queue position), so they cancel in the
+  80-vs-40 difference; only pure charging time differs.
+
+Caveats that remain:
+
+- **Immediate-downtime only (upper bound, not a verdict).** The label counts
+  the focal AMR's immediate out-of-service time; a charge to 40 leaves ~20
+  percentage-points of headroom instead of 60, so the AMR recharges several
+  times sooner, incurring that downtime again. The absolute-second penalties
+  above therefore do not say that charging to 80 is wrong — only what a single
+  charge costs immediately versus a shorter one.
+- **Truncation is fleet-dependent and unquantified at the 823 must-charge
+  decisions.** Whether the focal AMR is the one released at battery >= 50
+  depends on the whole fleet's charging state, and the must-charge regime has
+  no label coverage to measure the 908-s vs 234-s split there. Extrapolating
+  the label-verified split to the 823 decisions is a hypothesis, not evidence.
 
 ## Files
 
