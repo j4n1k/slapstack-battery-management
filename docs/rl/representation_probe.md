@@ -197,6 +197,43 @@ unchanged. This pins the pilot null on the label, not the pipeline.
   They do not transfer to CrossStacks, other partitions, other policies, or RL
   performance.
 
+## Policy diagnostic: the immediate cost of FixedTh(20,max) charging choices
+
+`experiments/rl/representation_probe/diagnose_policy.py` trains the handcrafted
+predictor (seed 0) on the 200 labels and predicts normalized downtime for all
+37,134 recorded decisions. The fixed policy charges **823 times, always to the
+top WEPA target 80%**, at battery 17.4-20.0; work is illegal at every one of
+these decisions (the AMR must charge), so the comparison is the chosen target
+vs the cheaper legal charge targets (40/50/60/70).
+
+On those 823 decisions (normalized units = fraction of the decision's
+legal-action spread):
+
+- **Agreement with the model's predicted-best action: 0%** — the model ranks
+  charge-to-40 as best in 815/823 and charge-to-50 in 8/823; it never prefers
+  charge-to-80. Immediate-downtime gap of the chosen 80 vs the cheapest legal
+  charge: **mean 0.37, median 0.40, p90 0.58**.
+- **The gap is concentrated where charging capacity is ample.** By CS queue
+  length: low 0.505 / mid 0.410 / high 0.195. By free-CS availability: low
+  0.214 / mid 0.408 / high 0.486. When stations are jammed, everyone waits and
+  the target choice barely changes the immediate downtime; when stations are
+  idle, the real charge duration dominates and charging to 80 costs ~half the
+  option spread more than charging to 40. (Utilization and n-working-AGV
+  buckets show no monotone pattern.)
+- **Caveat: the gap is an upper bound, not a verdict.** The downtime label
+  counts only the focal AMR's IMMEDIATE out-of-service time; a charge to 40
+  leaves ~20 percentage-points of battery headroom instead of 60, so the AMR
+  recharges several times sooner, incurring that downtime again. The regime
+  pattern is nevertheless a concrete mechanism for target-choice costs, and it
+  suggests charging high when capacity is scarce (the extra energy is almost
+  free there) and low when capacity is ample — the opposite of a naive
+  "always top up".
+- **Validation caveat:** the stratified sample contains only 1 must-charge
+  decision, so direct labeled-overlap validation of the gap is underpowered.
+  The gap relies on the model's charge-shape prediction (held-out charge-only
+  R^2 0.69); the regime dependence comes from the same model, so it is an
+  in-sample mechanism, not a separately validated effect.
+
 ## Files
 
 - `experiments/rl/representation_probe/entity_features.py` — entity extractor
@@ -206,6 +243,9 @@ unchanged. This pins the pilot null on the label, not the pipeline.
   (truncated downtime branches, per-nominal-branch trajectory validation)
 - `experiments/rl/representation_probe/models.py` — three encoders + shared head
 - `experiments/rl/representation_probe/train_probe.py` — training/eval/CLI
+- `experiments/rl/representation_probe/diagnose_policy.py` — policy downtime
+  diagnostic (`experiments/outputs/representation_probe/
+  policy_downtime_diagnostic.json`)
 - `tests/test_representation_probe.py` — focused tests (8 pass)
 - `experiments/outputs/representation_probe/{wepa_pt3_decisions.npz,
   wepa_pt3_labeled.npz}` — gitignored data
@@ -216,3 +256,4 @@ Reproduction:
     uv run python experiments/rl/representation_probe/record_decisions.py --partition 3 --out-dir experiments/outputs/representation_probe
     uv run python experiments/rl/representation_probe/label_branches.py --partition 3 --n-decisions 200 --workers 8
     uv run python experiments/rl/representation_probe/train_probe.py --labeled experiments/outputs/representation_probe/wepa_pt3_labeled.npz --out-dir experiments/outputs/representation_probe
+    uv run python experiments/rl/representation_probe/diagnose_policy.py

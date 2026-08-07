@@ -106,7 +106,8 @@ def metrics(pred, target, mask):
     return res
 
 
-def train_model(name, tensors, seed):
+def train_model(name, tensors, seed, return_model=False):
+    """Train ``name`` on the given tensors; optionally also return the model."""
     c, a, cs, mask, target, steps = tensors
     norm = normalize_costs(target, mask)
     n = len(steps)
@@ -166,7 +167,7 @@ def train_model(name, tensors, seed):
     res = metrics(test_pred, test_tgt, test_msk)
     res["val_mse"] = best_val
     res["best_epoch"] = best_epoch
-    return res
+    return (res, model) if return_model else res
 
 
 def run(path, out_dir, seeds=None):
