@@ -2,7 +2,7 @@
 
 Status: **complete. Local-downtime target under the interrupt-charging regime is
 strongly predictable; handcrafted features carry the signal; entity/Deep Sets
-add nothing.** Task spec: `docs/tasks/active/rl_supervised_probe.md`. Data:
+add nothing.** Data:
 `experiments/outputs/representation_probe/` (gitignored).
 
 ## Question
