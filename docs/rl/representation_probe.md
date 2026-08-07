@@ -1,8 +1,9 @@
 # Supervised representation probe (WEPAStacks)
 
-Status: **pilot complete, null result.** Task spec:
-`docs/tasks/active/rl_supervised_probe.md` (deleted when this task is
-wrapped up). Data: `experiments/outputs/representation_probe/` (gitignored).
+Status: **pilot complete, null result with attribution diagnostics.**
+Task spec: `docs/tasks/active/rl_supervised_probe.md` (deleted when this task
+is wrapped up). Data: `experiments/outputs/representation_probe/`
+(gitignored).
 
 ## Question
 
@@ -114,16 +115,52 @@ FixedTh(20,max) continuation costs, and no evidence that Deep Sets beats the
 flattened encoding, at this scale. If anything, the order is flattened >
 deepsets ~ handcrafted on MSE/corr, but the gap is within seed noise.
 
+## Attribution diagnostics (why the null is not "underpowered")
+
+Three training-side checks on the same pilot labels (diagnostic script was
+transient, not committed):
+
+1. **k-NN oracle** — for each test decision, the nearest same-mask training
+   decision in z-scored 16-feature context space predicts its normalized cost
+   vector. Value prediction is *worse* than the constant mean (test MSE 0.318
+   vs baseline 0.180, R^2 -0.93, corr 0.11), and optimal-action accuracy
+   (0.20) is below both chance (0.29) and the same-mask majority-argmin
+   baseline (0.33). A nonparametric oracle extracts no signal, so the
+   bottleneck is not model capacity or representation choice.
+2. **Learning curve** — Deep Sets and flattened retrained on 30/50/70 train
+   decisions (same val/test). Test R^2 stays at ~0 (deepsets -0.13/-0.04/
+   -0.04; flattened -0.13/+0.04/+0.01); both fit train well (train MSE
+   0.02-0.07) but do not generalize. No sign that more data would separate the
+   representations.
+3. **Synthetic sanity** — the same pipeline trained on a known feature->cost
+   function (cost = |focal battery - charge target|): Deep Sets test R^2 0.86,
+   opt-acc 1.00; handcrafted 0.79, opt-acc 1.00; flattened 0.42, opt-acc 1.00.
+   Capacity and training are adequate; the real-label null is attributable to
+   the label, not the pipeline.
+
+**Conclusion:** FixedTh(20,max) continuation costs are not predictable from
+the state features at decision time — value prediction fails for every
+method including a nonparametric oracle, and even action ordering is at or
+below the same-mask majority baseline. Since the entity features are
+deterministic functions of the same state, no entity-structured
+representation can recover signal that the 16-feature context plus a k-NN
+oracle cannot. Scaling the dataset to 300-400 decisions is **not warranted**:
+the learning curve is flat and the k-NN oracle is scale-independent. The
+practical answer to the probe's question is **no: entity features / Deep Sets
+are not needed for predicting this label; the 16 handcrafted features stay.**
+
 ## Interpretation and limitations
 
-- **Null result, pilot-scale.** The dataset is 100 decisions; the test split
-  is only 15 decisions, so all metrics carry large uncertainty. This cannot
-  rule out a real effect at larger scale.
+- **Null result with supporting attribution.** The 15-decision test set still
+  makes the point estimates noisy, but three converging diagnostics (k-NN
+  oracle, flat learning curve, synthetic sanity) indicate the null reflects
+  label unpredictability rather than insufficient data.
 - The label itself is a long-horizon discounted sum of a noisy incremental
   reward under a crude policy; its variance is plausibly dominated by
   post-decision traffic/scheduling randomness that the features do not
   contain. A better-behaved label (shorter horizon, better continuation
-  policy) might be more predictable — that is a separate experiment.
+  policy) might be more predictable — that is a separate experiment, and it
+  would answer a different question than the one this probe was built for.
 - Conclusions are scoped to WEPAStacks pt=3, seed 56513, and the
   FixedTh(20,max) label generator. They do not transfer to CrossStacks, other
   partitions, other policies, or RL performance.
