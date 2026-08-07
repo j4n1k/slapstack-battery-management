@@ -1,0 +1,1035 @@
+{
+  "baseline_revision": "c0e5aeb",
+  "classifications": {
+    "e2_integer_cs_ids": "not_evaluated",
+    "e3_dead_converter_calls": "retained",
+    "e4_obs_mask_buffers": "not_justified",
+    "e5_step_no_action_overhead": "not_justified",
+    "e6_slots": "not_justified",
+    "e7_state_restoration_reset": "skipped",
+    "e8_event_dispatch_flattening": "skipped"
+  },
+  "experiments": {
+    "e1_event_object_reuse": {
+      "result": {
+        "note": "not evaluated: gated on measured event-construction cost (study section 6); event handlers dominated by real state work, construction-cost fraction not established, and pooled objects carry state-leak risk."
+      },
+      "status": "not_evaluated"
+    },
+    "e2_integer_cs_ids": {
+      "result": {
+        "note": "not evaluated: queued_charging_events dict lookups and O(#CS) loops are ns-level; mask building over CS only runs in the MultiDiscrete path (not config 9); expected payoff below measurement noise."
+      },
+      "status": "not_evaluated"
+    },
+    "e3_dead_converter_calls": {
+      "result": {
+        "crossstacks_bm_median_speedup": 1.104,
+        "crossstacks_bm_wins": "9/10",
+        "fingerprint_mismatches": {
+          "crossstacks_bm": 0,
+          "wepastacks_bm": 0
+        },
+        "wepastacks_bm_median_speedup": 1.013,
+        "wepastacks_bm_wins": "8/10",
+        "wepastacks_max_single_block_regression": 0.99
+      },
+      "status": "retained"
+    },
+    "e4_obs_mask_buffers": {
+      "result": {
+        "crossstacks_bm_median_speedup": 0.99,
+        "crossstacks_bm_min_block_speedup": 0.904,
+        "crossstacks_bm_wins": "4/10",
+        "fingerprint_mismatches": {
+          "crossstacks_bm": 0,
+          "wepastacks_bm": 0
+        },
+        "wepastacks_bm": "not benchmarked (crossstacks_bm below retention bar; change adds obs-aliasing contract without benefit)"
+      },
+      "status": "not_justified"
+    },
+    "e5_step_no_action_overhead": {
+      "result": {
+        "crossstacks_bm_median_speedup": 0.997,
+        "crossstacks_bm_wins": "1/4",
+        "note": "cache is write-only (reads commented out); paired measurement within noise; not material"
+      },
+      "status": "not_justified"
+    },
+    "e6_slots": {
+      "result": {
+        "crossstacks_bm_median_speedup": 0.926,
+        "crossstacks_bm_wins": "2/10",
+        "fingerprint_mismatches": {
+          "crossstacks_bm": 0,
+          "wepastacks_bm": 0
+        },
+        "isolated_event_family_ratios_slots_over_e3": {
+          "attr_read": 1.023,
+          "attr_write": 1.041,
+          "build_delivery": 0.988,
+          "build_order": 0.975,
+          "deepcopy_order": 0.952,
+          "faster_deepcopy_delivery": 1.009
+        },
+        "note": "implemented __slots__ on the Event family (Event, Order, Delivery, Retrieval, Travel and all travel subclasses, Charging, GoChargingCheck) and made faster_deepcopy slots-aware. Fingerprint-identical on both workloads and all focused tests pass, but timing shows no benefit: crossstacks_bm paired median 0.926 (2/10 blocks won, machine noise large) and an isolated microbenchmark of event construction/attribute access/deepcopy is within noise of parity (0.95-1.04). The event objects are small and already dict-fast in CPython; PufferLib's slots win targets many-attribute objects in tight loops, which this family is not. Slots also adds a maintenance hazard (dynamic attribute assignment raises AttributeError; conditional attributes rely on hasattr semantics).",
+        "wepastacks_bm": "not benchmarked (crossstacks_bm below retention bar; isolated microbenchmark at parity)"
+      },
+      "status": "not_justified"
+    },
+    "e7_state_restoration_reset": {
+      "result": {
+        "note": "skipped: episode-boundary only. CrossStacks measured window (5000 decisions) stays within one ~50k-decision episode, so reset cost is not part of the measured path."
+      },
+      "status": "skipped"
+    },
+    "e8_event_dispatch_flattening": {
+      "result": {
+        "note": "not reached: Stage 10 gate (event dispatch must be a major measured cost and flattening must show >=15% on a prototype) not triggered."
+      },
+      "status": "skipped"
+    }
+  },
+  "paired_runs": [
+    {
+      "blocks": 10,
+      "blocks_lost": 1,
+      "blocks_tied": 0,
+      "blocks_won": 9,
+      "experiment": "e3",
+      "max_speedup": 1.272941598588417,
+      "mean_speedup": 1.105603483548243,
+      "measured_decisions": 5000,
+      "median_speedup": 1.1041220381775463,
+      "min_speedup": 0.9803359156133625,
+      "rows": [
+        {
+          "baseline_dps": 238.38416328930174,
+          "baseline_runs_dps": [
+            188.65030347877573,
+            288.1180230998278
+          ],
+          "block": 1,
+          "candidate_dps": 233.69655698594295,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56513,
+          "speedup": 0.9803359156133625
+        },
+        {
+          "baseline_dps": 295.0438716570892,
+          "baseline_runs_dps": [
+            305.6208061071063,
+            284.466937207072
+          ],
+          "block": 2,
+          "candidate_dps": 325.868424197625,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56514,
+          "speedup": 1.104474471431697
+        },
+        {
+          "baseline_dps": 299.07324256734046,
+          "baseline_runs_dps": [
+            292.10229415325574,
+            306.0441909814252
+          ],
+          "block": 3,
+          "candidate_dps": 333.63266188490053,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56515,
+          "speedup": 1.1155550360202435
+        },
+        {
+          "baseline_dps": 308.40608569696235,
+          "baseline_runs_dps": [
+            300.31752030849634,
+            316.4946510854284
+          ],
+          "block": 4,
+          "candidate_dps": 328.3734192118248,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56516,
+          "speedup": 1.0647436430112542
+        },
+        {
+          "baseline_dps": 322.7378269547459,
+          "baseline_runs_dps": [
+            324.65499157527694,
+            320.8206623342149
+          ],
+          "block": 5,
+          "candidate_dps": 365.96493061991714,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56517,
+          "speedup": 1.1339387578860798
+        },
+        {
+          "baseline_dps": 332.7696004792042,
+          "baseline_runs_dps": [
+            332.5377058354729,
+            333.0014951229355
+          ],
+          "block": 6,
+          "candidate_dps": 363.2372596687381,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56513,
+          "speedup": 1.0915578200221985
+        },
+        {
+          "baseline_dps": 338.16239583660604,
+          "baseline_runs_dps": [
+            338.3434944766773,
+            337.9812971965348
+          ],
+          "block": 7,
+          "candidate_dps": 365.743313778738,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56514,
+          "speedup": 1.0815611619792833
+        },
+        {
+          "baseline_dps": 321.41172630036453,
+          "baseline_runs_dps": [
+            336.2780303709051,
+            306.545422229824
+          ],
+          "block": 8,
+          "candidate_dps": 355.8531867319811,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56515,
+          "speedup": 1.1071568260064988
+        },
+        {
+          "baseline_dps": 229.55682258702325,
+          "baseline_runs_dps": [
+            217.82626931311924,
+            241.28737586092728
+          ],
+          "block": 9,
+          "candidate_dps": 253.3778433743486,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56516,
+          "speedup": 1.1037696049233954
+        },
+        {
+          "baseline_dps": 281.9586592970471,
+          "baseline_runs_dps": [
+            230.94013321826625,
+            332.977185375828
+          ],
+          "block": 10,
+          "candidate_dps": 358.91690650143,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56517,
+          "speedup": 1.272941598588417
+        }
+      ],
+      "seeds": [
+        56513,
+        56514,
+        56515,
+        56516,
+        56517,
+        56513,
+        56514,
+        56515,
+        56516,
+        56517
+      ],
+      "warmup_decisions": 1000,
+      "workload": "crossstacks_bm"
+    },
+    {
+      "blocks": 10,
+      "blocks_lost": 2,
+      "blocks_tied": 0,
+      "blocks_won": 8,
+      "experiment": "e3",
+      "max_speedup": 1.0496212151343465,
+      "mean_speedup": 1.0198129365218098,
+      "measured_decisions": 1000,
+      "median_speedup": 1.0134607490993637,
+      "min_speedup": 0.990026049617808,
+      "rows": [
+        {
+          "baseline_dps": 130.86425459323542,
+          "baseline_runs_dps": [
+            131.73958125351788,
+            129.98892793295295
+          ],
+          "block": 1,
+          "candidate_dps": 135.566437925845,
+          "events_per_decision_baseline": [
+            7.408,
+            7.408
+          ],
+          "events_per_decision_candidate": 7.408,
+          "seed": 56513,
+          "speedup": 1.0359317626285753
+        },
+        {
+          "baseline_dps": 132.28811797490667,
+          "baseline_runs_dps": [
+            133.92762018383337,
+            130.64861576597997
+          ],
+          "block": 2,
+          "candidate_dps": 137.88405500830265,
+          "events_per_decision_baseline": [
+            7.408,
+            7.408
+          ],
+          "events_per_decision_candidate": 7.408,
+          "seed": 56514,
+          "speedup": 1.042301131190463
+        },
+        {
+          "baseline_dps": 133.49955211784032,
+          "baseline_runs_dps": [
+            133.66968189850775,
+            133.32942233717293
+          ],
+          "block": 3,
+          "candidate_dps": 132.16803420897213,
+          "events_per_decision_baseline": [
+            7.408,
+            7.408
+          ],
+          "events_per_decision_candidate": 7.408,
+          "seed": 56515,
+          "speedup": 0.990026049617808
+        },
+        {
+          "baseline_dps": 130.23691876415216,
+          "baseline_runs_dps": [
+            133.81539884711702,
+            126.65843868118729
+          ],
+          "block": 4,
+          "candidate_dps": 136.69943292858255,
+          "events_per_decision_baseline": [
+            7.408,
+            7.408
+          ],
+          "events_per_decision_candidate": 7.408,
+          "seed": 56516,
+          "speedup": 1.0496212151343465
+        },
+        {
+          "baseline_dps": 117.91781542150275,
+          "baseline_runs_dps": [
+            118.07644171976595,
+            117.75918912323955
+          ],
+          "block": 5,
+          "candidate_dps": 118.89960036903892,
+          "events_per_decision_baseline": [
+            7.408,
+            7.408
+          ],
+          "events_per_decision_candidate": 7.408,
+          "seed": 56517,
+          "speedup": 1.0083260103151228
+        },
+        {
+          "baseline_dps": 120.57786062012133,
+          "baseline_runs_dps": [
+            124.62978721688053,
+            116.52593402336213
+          ],
+          "block": 6,
+          "candidate_dps": 120.29944649519751,
+          "events_per_decision_baseline": [
+            7.408,
+            7.408
+          ],
+          "events_per_decision_candidate": 7.408,
+          "seed": 56513,
+          "speedup": 0.9976910012875336
+        },
+        {
+          "baseline_dps": 114.95189980537424,
+          "baseline_runs_dps": [
+            117.15594798138231,
+            112.74785162936615
+          ],
+          "block": 7,
+          "candidate_dps": 115.24989490654711,
+          "events_per_decision_baseline": [
+            7.408,
+            7.408
+          ],
+          "events_per_decision_candidate": 7.408,
+          "seed": 56514,
+          "speedup": 1.0025923460306216
+        },
+        {
+          "baseline_dps": 120.26450328873412,
+          "baseline_runs_dps": [
+            119.22220577505635,
+            121.30680080241189
+          ],
+          "block": 8,
+          "candidate_dps": 122.13240143998611,
+          "events_per_decision_baseline": [
+            7.408,
+            7.408
+          ],
+          "events_per_decision_candidate": 7.408,
+          "seed": 56515,
+          "speedup": 1.015531583303242
+        },
+        {
+          "baseline_dps": 108.40332334020485,
+          "baseline_runs_dps": [
+            110.24428722946602,
+            106.56235945094366
+          ],
+          "block": 9,
+          "candidate_dps": 109.63802796743761,
+          "events_per_decision_baseline": [
+            7.408,
+            7.408
+          ],
+          "events_per_decision_candidate": 7.408,
+          "seed": 56516,
+          "speedup": 1.0113899148954857
+        },
+        {
+          "baseline_dps": 104.92927883102266,
+          "baseline_runs_dps": [
+            105.90280638602863,
+            103.9557512760167
+          ],
+          "block": 10,
+          "candidate_dps": 109.62154313254266,
+          "events_per_decision_baseline": [
+            7.408,
+            7.408
+          ],
+          "events_per_decision_candidate": 7.408,
+          "seed": 56517,
+          "speedup": 1.0447183508148987
+        }
+      ],
+      "seeds": [
+        56513,
+        56514,
+        56515,
+        56516,
+        56517,
+        56513,
+        56514,
+        56515,
+        56516,
+        56517
+      ],
+      "warmup_decisions": 100,
+      "workload": "wepastacks_bm"
+    },
+    {
+      "blocks": 10,
+      "blocks_lost": 6,
+      "blocks_tied": 0,
+      "blocks_won": 4,
+      "experiment": "e4",
+      "max_speedup": 1.0278875700650358,
+      "mean_speedup": 0.9796243431243368,
+      "measured_decisions": 5000,
+      "median_speedup": 0.9903469279417052,
+      "min_speedup": 0.9035379573674678,
+      "rows": [
+        {
+          "baseline_dps": 494.12713255617234,
+          "baseline_runs_dps": [
+            508.44606709708086,
+            479.80819801526377
+          ],
+          "block": 1,
+          "candidate_dps": 497.27971585179085,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56513,
+          "speedup": 1.0063801056204096
+        },
+        {
+          "baseline_dps": 486.11070296729986,
+          "baseline_runs_dps": [
+            486.3099659570795,
+            485.9114399775202
+          ],
+          "block": 2,
+          "candidate_dps": 480.76450171130404,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56514,
+          "speedup": 0.9890020910394243
+        },
+        {
+          "baseline_dps": 492.7312459930448,
+          "baseline_runs_dps": [
+            497.63214681363183,
+            487.8303451724577
+          ],
+          "block": 3,
+          "candidate_dps": 451.2352786858052,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56515,
+          "speedup": 0.9157837712856851
+        },
+        {
+          "baseline_dps": 484.4407346670273,
+          "baseline_runs_dps": [
+            493.19317953651705,
+            475.6882897975376
+          ],
+          "block": 4,
+          "candidate_dps": 437.71059186664127,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56516,
+          "speedup": 0.9035379573674678
+        },
+        {
+          "baseline_dps": 493.27275122258646,
+          "baseline_runs_dps": [
+            485.9011080264492,
+            500.6443944187237
+          ],
+          "block": 5,
+          "candidate_dps": 506.6289613130116,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56517,
+          "speedup": 1.0270767238963059
+        },
+        {
+          "baseline_dps": 500.76774498460736,
+          "baseline_runs_dps": [
+            502.3470306319151,
+            499.1884593372996
+          ],
+          "block": 6,
+          "candidate_dps": 496.6072488007285,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56513,
+          "speedup": 0.9916917648439861
+        },
+        {
+          "baseline_dps": 513.1769913467867,
+          "baseline_runs_dps": [
+            511.64582124277877,
+            514.7081614507947
+          ],
+          "block": 7,
+          "candidate_dps": 491.9657031814743,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56514,
+          "speedup": 0.958666720209639
+        },
+        {
+          "baseline_dps": 490.0749962557929,
+          "baseline_runs_dps": [
+            490.34944243087557,
+            489.8005500807102
+          ],
+          "block": 8,
+          "candidate_dps": 503.74199705099846,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56515,
+          "speedup": 1.0278875700650358
+        },
+        {
+          "baseline_dps": 486.6056062535107,
+          "baseline_runs_dps": [
+            501.8503624351763,
+            471.36085007184505
+          ],
+          "block": 9,
+          "candidate_dps": 494.2221232899292,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56516,
+          "speedup": 1.0156523413181773
+        },
+        {
+          "baseline_dps": 500.7161254479613,
+          "baseline_runs_dps": [
+            494.69349706123273,
+            506.7387538346899
+          ],
+          "block": 10,
+          "candidate_dps": 480.97007739955,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56517,
+          "speedup": 0.960564385597237
+        }
+      ],
+      "seeds": [
+        56513,
+        56514,
+        56515,
+        56516,
+        56517,
+        56513,
+        56514,
+        56515,
+        56516,
+        56517
+      ],
+      "warmup_decisions": 1000,
+      "workload": "crossstacks_bm"
+    },
+    {
+      "blocks": 4,
+      "blocks_lost": 3,
+      "blocks_tied": 0,
+      "blocks_won": 1,
+      "experiment": "e5",
+      "max_speedup": 1.0657192355499587,
+      "mean_speedup": 0.9809967371731572,
+      "measured_decisions": 5000,
+      "median_speedup": 0.9971053396874394,
+      "min_speedup": 0.864057033767791,
+      "rows": [
+        {
+          "baseline_dps": 488.0912815159942,
+          "baseline_runs_dps": [
+            487.62568393457366,
+            488.5568790974147
+          ],
+          "block": 1,
+          "candidate_dps": 486.9277003615094,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56513,
+          "speedup": 0.9976160583100957
+        },
+        {
+          "baseline_dps": 448.3062560408566,
+          "baseline_runs_dps": [
+            476.33738771297493,
+            420.2751243687383
+          ],
+          "block": 2,
+          "candidate_dps": 477.76860048012577,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56514,
+          "speedup": 1.0657192355499587
+        },
+        {
+          "baseline_dps": 471.7560463097288,
+          "baseline_runs_dps": [
+            471.52863869743044,
+            471.98345392202714
+          ],
+          "block": 3,
+          "candidate_dps": 470.1495382070644,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56515,
+          "speedup": 0.996594621064783
+        },
+        {
+          "baseline_dps": 462.27148170992234,
+          "baseline_runs_dps": [
+            445.4858597082586,
+            479.057103711586
+          ],
+          "block": 4,
+          "candidate_dps": 399.4289252817171,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56516,
+          "speedup": 0.864057033767791
+        }
+      ],
+      "seeds": [
+        56513,
+        56514,
+        56515,
+        56516
+      ],
+      "warmup_decisions": 1000,
+      "workload": "crossstacks_bm"
+    },
+    {
+      "baseline_note": "E3-only source (core_events.py/helpers.py at HEAD)",
+      "blocks": 10,
+      "blocks_lost": 8,
+      "blocks_tied": 0,
+      "blocks_won": 2,
+      "candidate_note": "E3 + __slots__ on Event family + slots-aware faster_deepcopy",
+      "experiment": "e6_slots",
+      "max_speedup": 1.0873498673323378,
+      "mean_speedup": 0.9123332541473348,
+      "measured_decisions": 5000,
+      "median_speedup": 0.9259550131538672,
+      "min_speedup": 0.7108329193538669,
+      "rows": [
+        {
+          "baseline_dps": 551.5438924683435,
+          "baseline_runs_dps": [
+            558.573372326469,
+            544.5144126102182
+          ],
+          "block": 1,
+          "candidate_dps": 548.0069786279502,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56513,
+          "speedup": 0.9935872486511191
+        },
+        {
+          "baseline_dps": 535.0190535526872,
+          "baseline_runs_dps": [
+            515.0690613354822,
+            554.9690457698921
+          ],
+          "block": 2,
+          "candidate_dps": 380.3091557467995,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56514,
+          "speedup": 0.7108329193538669
+        },
+        {
+          "baseline_dps": 379.3863826196307,
+          "baseline_runs_dps": [
+            431.5457305215758,
+            327.2270347176855
+          ],
+          "block": 3,
+          "candidate_dps": 339.23714061537214,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56515,
+          "speedup": 0.894173212736231
+        },
+        {
+          "baseline_dps": 517.0431171512877,
+          "baseline_runs_dps": [
+            550.3754887237395,
+            483.7107455788358
+          ],
+          "block": 4,
+          "candidate_dps": 470.5288888697717,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56516,
+          "speedup": 0.9100380089424809
+        },
+        {
+          "baseline_dps": 437.6391471485057,
+          "baseline_runs_dps": [
+            486.6759512761816,
+            388.6023430208297
+          ],
+          "block": 5,
+          "candidate_dps": 475.8668685913651,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56517,
+          "speedup": 1.0873498673323378
+        },
+        {
+          "baseline_dps": 380.9665880350464,
+          "baseline_runs_dps": [
+            418.72792817062805,
+            343.2052478994648
+          ],
+          "block": 6,
+          "candidate_dps": 358.82176882132666,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56513,
+          "speedup": 0.9418720173652536
+        },
+        {
+          "baseline_dps": 336.21934918801526,
+          "baseline_runs_dps": [
+            346.45848336722037,
+            325.98021500881015
+          ],
+          "block": 7,
+          "candidate_dps": 352.6537362927085,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56514,
+          "speedup": 1.0488799563272697
+        },
+        {
+          "baseline_dps": 355.1487457154346,
+          "baseline_runs_dps": [
+            362.10706042922976,
+            348.1904310016394
+          ],
+          "block": 8,
+          "candidate_dps": 348.37212603268426,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56515,
+          "speedup": 0.9809189254798041
+        },
+        {
+          "baseline_dps": 454.4694327352753,
+          "baseline_runs_dps": [
+            558.1367146068109,
+            350.80215086373977
+          ],
+          "block": 9,
+          "candidate_dps": 343.4331222002687,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56516,
+          "speedup": 0.7556792546712722
+        },
+        {
+          "baseline_dps": 448.7787107106521,
+          "baseline_runs_dps": [
+            339.2244820863443,
+            558.3329393349599
+          ],
+          "block": 10,
+          "candidate_dps": 359.0234759638858,
+          "events_per_decision_baseline": [
+            7.7712,
+            7.7712
+          ],
+          "events_per_decision_candidate": 7.7712,
+          "seed": 56517,
+          "speedup": 0.8000011306137124
+        }
+      ],
+      "seeds": [
+        56513,
+        56514,
+        56515,
+        56516,
+        56517,
+        56513,
+        56514,
+        56515,
+        56516,
+        56517
+      ],
+      "warmup_decisions": 1000,
+      "workload": "crossstacks_bm"
+    }
+  ],
+  "preliminary": {
+    "e3_crossstacks_single_run_decisions_per_second": {
+      "baseline": [
+        553.67,
+        544.29,
+        499.62
+      ],
+      "e3": [
+        606.37,
+        594.57,
+        561.57
+      ],
+      "note": "warmup 300, measured 1500, seed 56513, fresh process per run, non-paired",
+      "speedup_vs_prev_baseline_run": [
+        0.095,
+        0.092,
+        0.124
+      ]
+    },
+    "e3_equivalence": {
+      "crossstacks_bm": {
+        "decisions": 40,
+        "mismatches": 0
+      },
+      "wepastacks_bm": {
+        "decisions": 20,
+        "mismatches": 0
+      }
+    },
+    "e3_wepastacks_single_run_decisions_per_second": {
+      "baseline": [
+        33.95,
+        35.68
+      ],
+      "e3": [
+        37.28,
+        18.31
+      ],
+      "note": "warmup 50, measured 250, seed 56513, fresh process per run, non-paired; second e3 run flagged as machine-noise outlier, inconclusive"
+    }
+  },
+  "protocol": {
+    "action_rule": "deterministic valid: keep working unless current AGV battery <= 20, then charge to threshold 100",
+    "crossstacks_measured_decisions": 5000,
+    "crossstacks_warmup_decisions": 1000,
+    "decision_unit": "env.step at charging_check",
+    "equivalence_seeds": 3,
+    "fingerprint": [
+      "action",
+      "obs",
+      "mask",
+      "reward",
+      "terminated",
+      "truncated",
+      "sim_time",
+      "event_count",
+      "queues",
+      "active_orders",
+      "finished_orders",
+      "battery_aggregate",
+      "route_checksum"
+    ],
+    "fresh_process": true,
+    "paired_blocks_min": 10,
+    "threads": 1,
+    "wepastacks_window": "complete episode if practical, else >=5000 decisions"
+  },
+  "retention": {
+    "decision": "retain e3 only",
+    "rationale": "e3 meets the bar: crossstacks_bm median 1.104 (9/10 blocks won, >=5%), wepastacks_bm median 1.013 with no material regression (worst block 0.990, 8/10 won), fingerprints identical on both workloads, focused simulation tests pass (58 passed, 1 skipped). e4/e5/e6 measured not justified (e6 slots: crossstacks_bm median 0.926 with large machine noise, isolated event-family microbenchmark at parity 0.95-1.04); e1/e2 not evaluated; e7/e8 skipped (see experiment entries)."
+  },
+  "study": "puffer-python-runtime",
+  "workloads": {
+    "crossstacks_bm": {
+      "battery_capacity": 100,
+      "n_agvs": 7,
+      "n_cs": 4,
+      "n_delivery": 4163,
+      "n_orders": 7111,
+      "n_retrieval": 2948,
+      "partition": 0,
+      "sim_end": 473160,
+      "sim_start": 0,
+      "use_case": "crossstacks_bm"
+    },
+    "wepastacks_bm": {
+      "battery_capacity": 52,
+      "n_agvs": 40,
+      "n_cs": 3,
+      "n_delivery": 16862,
+      "n_orders": 31691,
+      "n_retrieval": 14829,
+      "partition": 1,
+      "sim_end": 763015,
+      "sim_start": 172800,
+      "use_case": "wepastacks_bm"
+    }
+  },
+  "worktree_revision": "c0e5aeb + e3 applied to interface.py (uncommitted); e6 slots reverted after measurement"
+}

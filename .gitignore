@@ -29,6 +29,7 @@ run_episode.prof
 tree.txt
 
 # Eval / experiment artifacts
+.benchmark-results/
 experiments/rl/evaluations/
 experiments/charging_comparison/result_data_charging_*/
 experiments/heatmap_plots/

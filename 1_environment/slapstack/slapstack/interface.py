@@ -369,31 +369,15 @@ class SlapEnv(gym.Env):
             return self.__core.state, {}
 
     def __skip_fixed_decisions(self, done):
-        state_repr, reward = None, 0
+        state = None
         while self.autoplay() and not done:
             if self.__core.state.current_order == "delivery":
                 action = self.__storage_strategies[0].get_action(
                     self.__core.state)
                 state, done = self.__core.step(action)
-                if self.__output_converter:
-                    state_repr = self.__output_converter.modify_state(self.__core.state)
-                    if not done:
-                        legal_actions = self.__core.legal_actions
-                        reward = self.__output_converter.calculate_reward(self.__core.state, action, legal_actions,
-                                                                          "delivery")
-                else:
-                    state_repr = state
             elif self.__core.state.current_order == "retrieval":  # if current order is a retrieval order
                 action = self.__retrieval_strategies[0].get_action(self.__core.state)
                 state, done = self.__core.step(action)
-                if self.__output_converter:
-                    state_repr = self.__output_converter.modify_state(self.__core.state)
-                    if not done:
-                        legal_actions = self.__core.legal_actions
-                        reward = self.__output_converter.calculate_reward(self.__core.state, action, legal_actions,
-                                                                          "retrieval")
-                else:
-                    state_repr = state
             elif self.__core.state.current_order == "charging_check":
                 if self.__go_charging_strategies[0]:
                     action = self.__go_charging_strategies[0].get_action(self.__core.state,
@@ -401,32 +385,16 @@ class SlapEnv(gym.Env):
                 else:
                     action = self.core_env.state.agv_manager.charge_needed(False, self.core_env.previous_event.agv.id)
                 state, done = self.__core.step(action)
-                if self.__output_converter:
-                    state_repr = self.__output_converter.modify_state(self.__core.state)
-                    if not done:
-                        legal_actions = self.__core.legal_actions
-                        reward = self.__output_converter.calculate_reward(self.__core.state, action, legal_actions,
-                                                                          "charging_check")
-                else:
-                    state_repr = state
             elif self.__core.state.current_order == "charging":
                 action = self.__charging_strategies[0].get_action(self.__core.state,
                                                                   self.core_env.previous_event.agv.id)
                 state, done = self.__core.step(action)
-                if self.__output_converter:
-                    state_repr = self.__output_converter.modify_state(self.__core.state)
-                    if not done:
-                        legal_actions = self.__core.legal_actions
-                        reward = self.__output_converter.calculate_reward(self.__core.state, action, legal_actions,
-                                                                          "charging")
-                else:
-                    state_repr = state
-            # if self.__output_converter:
-            #     assert state_repr.shape == (900, )
-        if self.__core.decision_mode == "charging" or self.__core.decision_mode == "charging_check":
-            self.current_state_repr = state_repr
-            # self.core_env.state.current_agv = self.core_env.previous_event.agv.id
-        return state_repr, reward, done
+        # The per-event modify_state/calculate_reward calls were dead in the RL
+        # path: step() recomputes obs and reward after the loop, calculate_reward
+        # returns 0 for non-charging_check decision modes, and none of the
+        # configured features read converter state. The non-RL path uses the
+        # returned state (State object), which is preserved.
+        return state, 0, done
 
     def autoplay(self):
         """
