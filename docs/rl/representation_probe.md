@@ -215,11 +215,28 @@ legal-action spread):
   charge: **mean 0.37, median 0.40, p90 0.58**.
 - **The gap is concentrated where charging capacity is ample.** By CS queue
   length: low 0.505 / mid 0.410 / high 0.195. By free-CS availability: low
-  0.214 / mid 0.408 / high 0.486. When stations are jammed, everyone waits and
-  the target choice barely changes the immediate downtime; when stations are
-  idle, the real charge duration dominates and charging to 80 costs ~half the
-  option spread more than charging to 40. (Utilization and n-working-AGV
-  buckets show no monotone pattern.)
+  0.214 / mid 0.408 / high 0.486. (Utilization and n-working-AGV buckets show
+  no monotone pattern.)
+- **Mechanism (corrected): the queue wait is common to both choices and
+  cancels; the load dependence comes from the interrupt threshold, plus the
+  normalization.** Travel and queue wait are identical for every charge target
+  from the same decision (same AMR, same station, same queue position), so they
+  cancel in the 80-vs-40 difference. What differs is pure charging time, and
+  the interrupt regime truncates it: with `interrupt_charging_mode=True`, a
+  charging AMR is sent back to work as soon as orders are queued and its
+  battery reached 50 (`core.py:423`). Charge-to-40 (battery 20→40) is below
+  that threshold and always completes; charge-to-80 completes only when the
+  system stays idle, and is cut short at 50 when it is busy. Measured in
+  absolute seconds on the 61 labeled fully-legal decisions: the 80-vs-40
+  penalty is **median 908 s** when the charge completes and **median 234 s**
+  when it is interrupted — and in the 36 interrupted decisions, targets 50/60/
+  70/80 are all indistinguishable (identical downtime), confirming the
+  truncation. So "busy" does not make charge-to-80 cheap via the wait; it
+  makes it *effectively charge-to-50* (10 battery-units more than 40, ~235 s).
+  The normalized gap additionally shrinks with load because it divides by the
+  total downtime including the wait. Practical consequence: the busy-time
+  choice is really 40 vs 50 (80 is capped at 50 anyway); the idle-time choice
+  of 80 vs 40 is ~908 s of extra charging for +40 battery units.
 - **Caveat: the gap is an upper bound, not a verdict.** The downtime label
   counts only the focal AMR's IMMEDIATE out-of-service time; a charge to 40
   leaves ~20 percentage-points of battery headroom instead of 60, so the AMR

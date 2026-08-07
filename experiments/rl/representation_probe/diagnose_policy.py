@@ -12,9 +12,10 @@ Reports, in normalized (per-decision) units:
   - the immediate-downtime gap of the chosen target (80) vs the cheapest
     legal charge target (40) and vs the model's predicted best legal action;
   - how the gap splits across workload regimes (utilization, CS queue,
-    free-CS availability): when stations are busy the gap should collapse
-    toward queue/wait-dominated costs, and grow toward real charge-duration
-    when stations are idle;
+    free-CS availability): the queue wait is common to both choices and
+    cancels, so the regime dependence comes from the interrupt threshold
+    (core.py:423) truncating targets >= 50 exactly when the system is busy,
+    plus the per-decision normalization dividing by total downtime;
   - agreement with the model's predicted best action.
 
 Caveat (stated in the output and in docs): the downtime label is the focal
@@ -81,6 +82,33 @@ def _tercile_buckets(x, y):
     return out
 
 
+def _interrupt_truncation_signature(lab):
+    """Labeled evidence for the interrupt-truncation mechanism.
+
+    In the interrupt regime (battery >= 50 + queued orders sends the charging
+    AMR back to work, core.py:423), any charge target >= 50 that is interrupted
+    stops at 50.  Across the labeled decisions where charge targets 40..80 are
+    all legal, targets 50/60/70/80 then yield identical downtime.  Reports how
+    often that holds and the absolute 80-vs-40 downtime penalty in seconds for
+    truncated vs completed charges.
+    """
+    dt = lab["down_times"]
+    m = lab["masks"].astype(bool)
+    full = m[:, 1:].all(1)
+    sub = dt[full]
+    sig = np.all(np.abs(sub[:, 2:5] - sub[:, 2:3]) < 1e-6, axis=1)
+    n_trunc = int(sig.sum())
+    n_full = int(full.sum())
+    pen_trunc = float(np.median(sub[sig, 2] - sub[sig, 1])) if n_trunc else None
+    pen_full = float(np.median(sub[~sig, 5] - sub[~sig, 1])) if n_full - n_trunc else None
+    return {
+        "n_decisions_charge_40_to_80_legal": n_full,
+        "n_targets_50plus_identical_interrupt_truncated": n_trunc,
+        "penalty_80_vs_40_seconds_interrupted_median": pen_trunc,
+        "penalty_80_vs_40_seconds_completed_median": pen_full,
+    }
+
+
 def run(labeled_path, decisions_path, out_dir):
     dec = np.load(decisions_path)
     c, a, cs, mask, target, steps = load_labeled(labeled_path)
@@ -141,6 +169,11 @@ def run(labeled_path, decisions_path, out_dir):
     # downtime vector, so the true chosen-vs-cheapest gap can be compared
     # against the model's prediction for the same decisions.
     lab = np.load(labeled_path)
+    trunc = _interrupt_truncation_signature(lab)
+    print(f"interrupt truncation on labels: {trunc['n_targets_50plus_identical_interrupt_truncated']}/"
+          f"{trunc['n_decisions_charge_40_to_80_legal']} decisions truncated at 50; "
+          f"penalty 80-vs-40 (s) interrupted~={trunc['penalty_80_vs_40_seconds_interrupted_median']:.0f} "
+          f"completed~={trunc['penalty_80_vs_40_seconds_completed_median']:.0f}")
     samp = lab["sampled_steps"]
     lab_work_illegal = ~lab["masks"][:, 0].astype(bool)
     lab_chg = lab_work_illegal & (lab["actual_actions"] > 0)
@@ -180,6 +213,7 @@ def run(labeled_path, decisions_path, out_dir):
             "gap_chosen_vs_pred_best_mean": float(gb.mean()),
             "predicted_best_action_dist": best_dist,
             "gap_by_regime": regime,
+            "interrupt_truncation_signature": trunc,
             "labeled_overlap": {
                 "n": len(tp),
                 "mae": float(np.mean(err)) if len(tp) else None,
