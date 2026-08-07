@@ -1,9 +1,10 @@
 """Focused tests for the supervised representation probe.
 
-The two simulator-backed tests (exact from-scratch injection reproduction and
-replay determinism) run on wepastacks_bm pt=3 with injection at decision 0,
-which is the same mechanism the label generator uses; each is a full episode.
-The encoder and sampling tests are pure and fast.
+The three simulator-backed tests run on wepastacks_bm pt=3 with
+``interrupt_charging_mode=True`` (the probe's label regime) with injection at
+decision 0 (full-episode exactness regression) and at decision 507 (a legal
+charge target); the truncated branches are the same mechanism the label
+generator uses.  The encoder and sampling tests are pure and fast.
 """
 import os
 import sys
@@ -25,25 +26,43 @@ from experiments.rl.representation_probe.models import (
 )
 
 
-@pytest.fixture(scope="module")
-def branch_nominal_flow():
-    return _branch_task((3, 0, 0))
-
-
-def test_injection_branch_reproduces_nominal_flow(branch_nominal_flow):
-    step_idx, action, cost, n_steps, flow, avg_st = branch_nominal_flow
+def test_full_episode_nominal_branch_reproduces_final_flow():
+    # From-scratch replay with the nominal action is the nominal episode
+    # (interrupt mode on: nominal flow 22201285.8).
+    step_idx, action, down_time, n_total, flow = _branch_task((3, 0, 0, True))
     assert step_idx == 0 and action == 0
-    assert n_steps > 30000  # full WEPA episode
-    # From-scratch replay with the nominal action is the nominal episode.
-    assert abs(flow - 28356974.44999887) < 1e-6
+    assert n_total > 30000  # full WEPA episode
+    assert abs(flow - 22201285.79999926) < 1e-6
 
 
 def test_branch_replay_deterministic():
-    a = _branch_task((3, 0, 0))
-    b = _branch_task((3, 0, 0))
-    assert a[4] == b[4]           # flow identical
-    assert a[2] == b[2]           # discounted cost identical
-    assert a[3] == b[3]           # continuation steps identical
+    a = _branch_task((3, 0, 0, True))
+    b = _branch_task((3, 0, 0, True))
+    assert a[4] == b[4]           # final flow identical
+    assert a[3] == b[3]           # decision count identical
+    c = _branch_task((3, 507, 5, False))
+    d = _branch_task((3, 507, 5, False))
+    assert c[2] == d[2]           # downtime identical
+    assert c[3] == d[3]           # stop decision identical
+
+
+def test_work_branch_downtime_zero():
+    # Work action at decision 0: focal AMR stays in service -> downtime 0,
+    # and the truncated replay stops after the injected step.
+    step_idx, action, down_time, n_total, _ = _branch_task((3, 0, 0, False))
+    assert step_idx == 0 and action == 0
+    assert down_time == 0.0
+    assert n_total == 1
+
+
+def test_charge_branch_downtime_positive():
+    # Decision 507 has battery 79.2 and only work + charge-to-80 legal.
+    # Charging takes the AMR out of service, so downtime > 0 and the replay
+    # continues past the injected decision.
+    step_idx, action, down_time, n_total, _ = _branch_task((3, 507, 5, False))
+    assert action == 5
+    assert down_time > 0.0
+    assert n_total > step_idx + 1
 
 
 def test_deepsets_encoder_permutation_invariant():

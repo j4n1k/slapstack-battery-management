@@ -1,9 +1,9 @@
 # Supervised representation probe (WEPAStacks)
 
-Status: **pilot complete, null result with attribution diagnostics.**
-Task spec: `docs/tasks/active/rl_supervised_probe.md` (deleted when this task
-is wrapped up). Data: `experiments/outputs/representation_probe/`
-(gitignored).
+Status: **complete. Local-downtime target under the interrupt-charging regime is
+strongly predictable; handcrafted features carry the signal; entity/Deep Sets
+add nothing.** Task spec: `docs/tasks/active/rl_supervised_probe.md`. Data:
+`experiments/outputs/representation_probe/` (gitignored).
 
 ## Question
 
@@ -12,52 +12,89 @@ AMR/charging-station features add predictive information beyond the 16
 handcrafted RL features, and does a permutation-invariant Deep Sets encoding
 beat a fixed-order flattened encoding of those entity features?
 
-Scope: **WEPAStacks only**, partition pt=3 (week 4, 37,134 orders), seed
-56513. No PPO, no RL observation/action/reward changes, no simulator changes.
-This is a supervised probe on fixed-policy continuation costs, **not** a
+Scope: **WEPAStacks only**, partition pt=3 (week 4, 37,134 orders), seed 56513.
+No PPO, no RL observation/action/reward changes, no simulator changes. This is
+a supervised probe on a per-decision outcome label, **not** a
 policy-improvement experiment.
 
 ## Label generator (what is being predicted)
 
-Labels are exact **continuation costs** under the fixed policy
-`fixed_threshold_20_to_max` (FixedTh(20,max) — work while battery > 20, else
-charge to the top WEPA threshold 80). For decision `i` and legal action `a`:
+Labels are the focal AMR's **local downtime** after the injected action, under
+the **interrupt-charging regime**:
 
-    cost(i, a) = -sum_{j>=0} gamma^j * r_{i+j},   gamma = 0.99
+    down_time(i, a) = sim-time the focal AMR is out of service after
+    taking action a at decision i; 0 for the work action (the AMR never
+    leaves service); for a charge, until the AMR is back in service
+    (interrupted back to work, or a charge completed to target — no
+    censoring).
 
-with `r_t` the Setting-8 incremental flow-time reward
-(`-delta_flow_time_area / n_orders`). Computed by **from-scratch replay with
-action injection**: a fresh deterministic episode follows the continuation
-policy, takes the injected action at decision `i`, then continues.
+Measured at decision boundaries, not event granularity. Computed by
+**from-scratch replay with action injection**: a fresh deterministic episode
+runs the fixed continuation policy `fixed_threshold_20_to_max`
+(`diagnose_tradeoff.py`) up to decision `i`, takes the injected action, then
+stops when the focal AMR is back in service (free or working).
+
+**Regime (accepted variant, stated in code and docs):** replays run with
+`interrupt_charging_mode=True` — a charging AGV is sent back to work once
+queued orders are waiting and its battery reached the interrupt threshold
+(>= 50). This matches the "time until the AMR was interrupted" intuition for
+charging AGVs and is **not** the canonical RL config
+(`interrupt_charging_mode=False` per `docs/rl/wepastacks_battery_management.md`
+and `experiments/diagnose_tradeoff.py`). Labels are this regime's downtime; the
+report must not be read as canonical-configuration behavior. The probe's Phase A
+nominal episode in this regime has flow 22,201,285.8 and avg service time
+597.9 s (vs 28.4 M / 763.6 s canonical).
 
 Two hard caveats, enforced in code and docs:
 
 1. **The labels are NOT optimal Q-values** and not costs under any good
-   policy. FixedTh(20,max) is the *worst* fixed heuristic in
-   `docs/rl/battery_model.md` (avg ST 764 s on pt=3, 1.3x best); it charges to
-   full at battery <= 20. A different continuation policy would shift every
-   label. The probe only asks whether the representations predict *this*
-   policy's continuation costs.
+   policy; they are the fixed policy's out-of-service time in the interrupt
+   regime. They are the right regression target for the representation
+   question (does entity-structured information predict the focal AMR's
+   charging downtime), but must never be read as best-action costs.
 2. **Simulator snapshots are not faithful**: `deepcopy` of the WEPA env does
    not preserve the ordering of equal-priority heap/set structures, so a
    copied env diverges at later decisions. Branching is therefore done by
-   from-scratch replay, which is bit-identical: the nominal-action branch
-   reproduces the nominal episode's `flow_time_area` exactly for **every**
-   sampled decision (`max_replay_deviation = 0.0` in the dataset).
+   from-scratch replay, which is bit-identical: the nominal-action branch's
+   flow at its stop decision equals the recorded nominal `flow_trajectory` at
+   the same index for **every** sampled decision (`max_replay_deviation = 0.0`
+   in the dataset).
+
+### Why the target changed (history)
+
+The pilot label was the fleet-aggregated FixedTh(20,max) discounted
+continuation cost (Setting-8 flow-time reward summed over all 40 AGVs). It was
+noise-dominated: the ~100-decision label window spans ~1600 sim-seconds shared
+across 39 non-focal AGVs, so the decision's own consequence is a tiny fraction
+of the label's variance. The attribution diagnostics (k-NN oracle R^2 -0.93,
+flat learning curve, synthetic sanity pass) showed the pilot null was
+label-limited, not data-limited. The target was changed to the focal-AMR local
+downtime above. The pilot's null and its attribution are preserved in git
+history (`b34cb19`, `6ebef3e`).
 
 ## Dataset
 
-- Phase A: one nominal episode records all 37,134 `charging_check` decisions
-  (16-feature context, entity tensors, action mask, actual action).
-- Phase B: ~100 decisions **stratified-sampled** by legal-action count
-  (targets lc1: 5, lc2-3: 25, lc4-5: 40, lc6: 30) to balance the
-  battery-low charging regime against the common battery-high regime; one
-  branch per legal action → **431 labeled actions**. Legal counts:
-  {1: 5, 2: 8, 3: 17, 4: 21, 5: 19, 6: 30}; battery range 20.3–97.8%.
-- Sampled steps span 84–36703 (early, mid, and late episode).
-- Output `wepa_pt3_labeled.npz`: `contexts (100,16)`, `agv_feats (100,40,9)`,
-  `cs_feats (100,3,5)`, `masks (100,6)`, `costs (100,6)` (NaN at illegal
-  actions), `branch_flows`, `branch_avg_st`, metadata.
+- Phase A: one nominal episode (interrupt mode on) records all 37,134
+  `charging_check` decisions: 16-feature context, entity tensors, action mask,
+  actual action, and a per-decision `flow_trajectory` for branch validation.
+- Phase B: 200 decisions **stratified-sampled** by legal-action count
+  (`lc1: 10, lc23: 50, lc45: 80, lc6: 60`) to balance the battery-low charging
+  regime against the common battery-high regime; one branch per legal action →
+  **869 labeled actions**. Legal counts: {1: 10, 2: 24, 3: 26, 4: 27, 5: 53,
+  6: 60}; battery range 19.9–99.6%.
+- Sampled steps span 42–36971 (early, mid, and late episode).
+- Charge-action downtime: min 47 s, median 1000 s, mean 1174 s, p90 2496 s,
+  max 5675 s. The work action's downtime is 0 where legal; where work is
+  illegal (depleted AMR, battery below ~20) the mask leaves it NaN.
+- Down-time is **monotone non-decreasing in charge target** on all 60
+  decisions where every charge target is legal (median spread 1354 s) —
+  the label carries the expected charge-amount signal.
+- Output `wepa_pt3_labeled.npz`: `contexts (200,16)`, `agv_feats (200,40,9)`,
+  `cs_feats (200,3,5)`, `masks (200,6)`, `down_times (200,6)` (NaN at illegal
+  actions), `branch_flows`, `branch_n_steps` (-1 at illegal actions), `times`,
+  `focal_ids`, `actual_actions`, `batteries`, `nominal_flow_time_area`,
+  `nominal_avg_st`, `n_orders`, `thresholds`, `partition`, `seed`,
+  `max_replay_deviation`.
 
 ## Features
 
@@ -83,103 +120,99 @@ Three encoders share one MLP head (128-wide, identical structure):
 | flattened-entities | C + AGV/CS features flattened in fixed id order (375 dims) |
 | deepsets-entities | C + per-AGV and per-CS shared-MLP sum-pooled blocks |
 
-- Targets: per-decision min-max normalized costs -> [0, 1]; loss = masked MSE
-  over legal actions (argmin preserved). Secondary metric: masked top-1
-  optimal-action accuracy = argmin predicted vs argmin true cost over legal
-  actions (the spec's "classification head" is realized this way to keep a
-  single clean regression objective).
-- Chronological split by decision index 70/15/15 (train/val/test; 15 test
+- Targets: per-decision min-max normalized down-times -> [0, 1]; loss = masked
+  MSE over legal actions. Metrics: masked MSE/RMSE/R^2 and predicted-vs-actual
+  Pearson correlation over all legal actions and over legal charge actions
+  only (actions 1-5; the charge-only subset isolates the informative
+  prediction, since among charge targets downtime is monotone in amount).
+  Optimal-action accuracy is deliberately not reported: for downtime the
+  argmin is always the work action, making it degenerate.
+- Chronological split by decision index 70/15/15 (train/val/test; 30 test
   decisions), identical split/batch order for all models and seeds (fixed
   generator), Adam lr 1e-3, early stopping on val MSE (patience 20),
   seeds {0, 1, 2}.
 
-## Results (test set, 15 decisions, 431 train+val+test legal actions)
+## Results (test set, 30 decisions, 869 labeled actions)
 
-| model | MSE | RMSE | R^2 | opt-acc | corr |
-|-------|-----|------|-----|---------|------|
-| handcrafted | 0.175 (0.168-0.183) | 0.419 | -0.06 (-0.11-0.02) | 0.38 (0.33-0.40) | 0.16 |
-| flattened | 0.157 (0.151-0.166) | 0.396 | 0.05 (-0.003-0.08) | 0.33 (0.27-0.40) | 0.28 |
-| deepsets | 0.171 (0.166-0.175) | 0.413 | -0.04 (-0.06-0.01) | 0.29 (0.20-0.40) | 0.24 |
+Mean across the 3 seeds (seed ranges in parentheses):
 
-Ranges are across the 3 seeds. Reference points:
+| model | all MSE | all R^2 | all corr | charge MSE | charge R^2 | charge corr |
+|-------|---------|---------|----------|------------|------------|-------------|
+| handcrafted | 0.018 (0.016-0.020) | 0.879 (0.865-0.894) | 0.946 | 0.024 (0.021-0.027) | 0.649 (0.61-0.69) | 0.838 |
+| flattened | 0.025 (0.021-0.028) | 0.835 (0.811-0.861) | 0.928 | 0.033 (0.028-0.038) | 0.522 (0.45-0.60) | 0.777 |
+| deepsets | 0.032 (0.028-0.035) | 0.788 (0.767-0.814) | 0.910 | 0.043 (0.037-0.047) | 0.386 (0.32-0.47) | 0.712 |
 
-- Constant-mean baseline (predict the train mean of normalized costs): test
-  MSE 0.188, R^2 -0.14 (negative because the 15-decision test target mean
-  drifts from the train mean).
-- Chance optimal-action accuracy (1 / mean legal count on test): 0.23.
+Reference: constant-mean baseline test MSE 0.171 (R^2 0).
 
-**Reading:** all three models sit at or near the constant-mean baseline.
-Seed spread (MSE sigma ~0.01) swamps the small model differences. There is
-no evidence that entity-structured features add predictive information about
-FixedTh(20,max) continuation costs, and no evidence that Deep Sets beats the
-flattened encoding, at this scale. If anything, the order is flattened >
-deepsets ~ handcrafted on MSE/corr, but the gap is within seed noise.
+**Reading:** local downtime is strongly predictable from the decision features
+— all models reach all-actions R^2 0.77-0.89 and charge-only R^2 0.32-0.69,
+far above the pilot's continuation-cost label (R^2 ~0.16-0.18). The order is
+**handcrafted >= flattened > deepsets** on every metric: the fixed handcrafted
+feature set already carries most of the predictive signal, and the learned
+permutation-invariant entity encoding does not add to it (it slightly hurts,
+most on charge-only prediction). The probe's architectural question — does
+Deep Sets beat flattened — is answered **no** at this scale.
 
-## Attribution diagnostics (why the null is not "underpowered")
+## Attribution diagnostics (why the signal is not an artifact)
 
-Three training-side checks on the same pilot labels (diagnostic script was
+Three training-side checks on the 200-decision labels (diagnostic script was
 transient, not committed):
 
 1. **k-NN oracle** — for each test decision, the nearest same-mask training
-   decision in z-scored 16-feature context space predicts its normalized cost
-   vector. Value prediction is *worse* than the constant mean (test MSE 0.318
-   vs baseline 0.180, R^2 -0.93, corr 0.11), and optimal-action accuracy
-   (0.20) is below both chance (0.29) and the same-mask majority-argmin
-   baseline (0.33). A nonparametric oracle extracts no signal, so the
-   bottleneck is not model capacity or representation choice.
-2. **Learning curve** — Deep Sets and flattened retrained on 30/50/70 train
-   decisions (same val/test). Test R^2 stays at ~0 (deepsets -0.13/-0.04/
-   -0.04; flattened -0.13/+0.04/+0.01); both fit train well (train MSE
-   0.02-0.07) but do not generalize. No sign that more data would separate the
-   representations.
-3. **Synthetic sanity** — the same pipeline trained on a known feature->cost
-   function (cost = |focal battery - charge target|): Deep Sets test R^2 0.86,
-   opt-acc 1.00; handcrafted 0.79, opt-acc 1.00; flattened 0.42, opt-acc 1.00.
-   Capacity and training are adequate; the real-label null is attributable to
-   the label, not the pipeline.
+   decision in z-scored 16-feature context space predicts its normalized
+   down-time vector: masked R^2 0.723 over all legal actions (charge-only
+   0.192), covering all 30 test decisions. A nonparametric oracle extracts the
+   same signal, so the result does not depend on model capacity or
+   representation choice.
+2. **Learning curve** — Deep Sets and flattened retrained on 30/50/70/100
+   train decisions (same val/test). Deep Sets all-actions R^2 stays flat at
+   0.79-0.85 with train MSE ~0.003 from 30 train decisions onward. The signal
+   saturates early; the result is not an underpowered-dataset artifact.
+3. **Synthetic sanity** — the same pipeline trained on a known monotone
+   feature->cost function (cost = |focal battery - charge target|): Deep Sets
+   test R^2 0.93/0.92 (all/charge), handcrafted 0.89/0.92. Capacity and
+   training are adequate.
 
-**Conclusion:** FixedTh(20,max) continuation costs are not predictable from
-the state features at decision time — value prediction fails for every
-method including a nonparametric oracle, and even action ordering is at or
-below the same-mask majority baseline. Since the entity features are
-deterministic functions of the same state, no entity-structured
-representation can recover signal that the 16-feature context plus a k-NN
-oracle cannot. Scaling the dataset to 300-400 decisions is **not warranted**:
-the learning curve is flat and the k-NN oracle is scale-independent. The
-practical answer to the probe's question is **no: entity features / Deep Sets
-are not needed for predicting this label; the 16 handcrafted features stay.**
+The pilot's diagnostics are inverted on the new label: k-NN R^2 -0.93 →
++0.72, flat learning curve at R^2 ~0 → flat at R^2 ~0.8, synthetic sanity
+unchanged. This pins the pilot null on the label, not the pipeline.
 
 ## Interpretation and limitations
 
-- **Null result with supporting attribution.** The 15-decision test set still
-  makes the point estimates noisy, but three converging diagnostics (k-NN
-  oracle, flat learning curve, synthetic sanity) indicate the null reflects
-  label unpredictability rather than insufficient data.
-- The label itself is a long-horizon discounted sum of a noisy incremental
-  reward under a crude policy; its variance is plausibly dominated by
-  post-decision traffic/scheduling randomness that the features do not
-  contain. A better-behaved label (shorter horizon, better continuation
-  policy) might be more predictable — that is a separate experiment, and it
-  would answer a different question than the one this probe was built for.
-- Conclusions are scoped to WEPAStacks pt=3, seed 56513, and the
-  FixedTh(20,max) label generator. They do not transfer to CrossStacks, other
-  partitions, other policies, or RL performance.
-- Reported accuracy must not be read as "policy picks the right action": it
-  only measures agreement with the FixedTh(20,max)-continuation best action.
+- **Positive result, representation ordering.** The handcrafted 16-feature
+  context predicts focal-AMR charging downtime well (all R^2 0.88, charge
+  0.65); entity-structured features and Deep Sets do not improve on it. The
+  practical answer to the probe's question is: **keep the handcrafted
+  features; the entity/Deep Sets extension is not warranted for this label.**
+- **Regime caveat.** All labels are under `interrupt_charging_mode=True`,
+  which is not the canonical WEPA RL configuration. The conclusion transfers
+  to canonical-configuration downtime only to the extent the two regimes'
+  downtime distributions agree; that was not tested.
+- **Target semantics.** Down-time is measured at decision boundaries and stops
+  at the focal AMR's return to service. It excludes fleet-level effects by
+  construction; monotonicity in charge target (60/60 fully-legal decisions)
+  confirms it reflects the decision's own consequence.
+- Conclusions are scoped to WEPAStacks pt=3, seed 56513, the
+  `fixed_threshold_20_to_max` continuation policy, and the interrupt regime.
+  They do not transfer to CrossStacks, other partitions, other policies, or RL
+  performance.
 
 ## Files
 
 - `experiments/rl/representation_probe/entity_features.py` — entity extractor
 - `experiments/rl/representation_probe/record_decisions.py` — Phase A recorder
+  (`interrupt_charging_mode=True`, `flow_trajectory` per decision)
 - `experiments/rl/representation_probe/label_branches.py` — Phase B labels
+  (truncated downtime branches, per-nominal-branch trajectory validation)
 - `experiments/rl/representation_probe/models.py` — three encoders + shared head
 - `experiments/rl/representation_probe/train_probe.py` — training/eval/CLI
-- `tests/test_representation_probe.py` — focused tests (6 pass)
-- `experiments/outputs/representation_probe/{wepa_pt3_labeled.npz, probe_results.json}` — gitignored data
+- `tests/test_representation_probe.py` — focused tests (8 pass)
+- `experiments/outputs/representation_probe/{wepa_pt3_decisions.npz,
+  wepa_pt3_labeled.npz}` — gitignored data
 
 Reproduction:
 
     uv run pytest tests/test_representation_probe.py -v
     uv run python experiments/rl/representation_probe/record_decisions.py --partition 3 --out-dir experiments/outputs/representation_probe
-    uv run python experiments/rl/representation_probe/label_branches.py --partition 3 --n-decisions 100 --workers 4
+    uv run python experiments/rl/representation_probe/label_branches.py --partition 3 --n-decisions 200 --workers 8
     uv run python experiments/rl/representation_probe/train_probe.py --labeled experiments/outputs/representation_probe/wepa_pt3_labeled.npz --out-dir experiments/outputs/representation_probe

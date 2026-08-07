@@ -1,13 +1,21 @@
 """Phase A: record every ``charging_check`` decision on a WEPA partition.
 
 Runs one nominal episode under the fixed continuation policy
-(``diagnose_tradeoff.fixed_threshold_20_to_max``) and writes, for every
-decision: the handcrafted context features (the RL ``feature_list``), the
-entity feature tensors, the action mask, the actual action, and metadata.
+(``diagnose_tradeoff.fixed_threshold_20_to_max``) with
+``interrupt_charging_mode=True`` and writes, for every decision: the
+handcrafted context features (the RL ``feature_list``), the entity feature
+tensors, the action mask, the actual action, and metadata.
 
 The environment, partition parameters, and continuation policy come verbatim
 from ``experiments/diagnose_tradeoff.py`` so the probe reproduces the
-canonical WEPAStacks setup (seed 56513, ``FixedTh(20,max)``).
+canonical WEPAStacks setup (seed 56513, ``FixedTh(20,max)``); only
+``interrupt_charging_mode`` is enabled, so charging AGVs are sent back to
+work when orders queue up and their battery has reached the interrupt
+threshold.  This is a documented variant regime (see
+``docs/rl/wepastacks_battery_management.md``), not the canonical
+``interrupt_charging_mode=False`` RL environment; the local downtime labels
+therefore measure the workload-driven time until the focal AMR is back in
+service (the interruption time for interrupted charges).
 
 Output: ``experiments/outputs/representation_probe/wepa_pt{pt}_decisions.npz``.
 """
@@ -42,6 +50,7 @@ def record_decisions(partition=3, out_dir=None, max_decisions=None):
     os.makedirs(out_dir, exist_ok=True)
 
     params = make_wepastacks_params(partition=partition, n_partitions=14)
+    params.interrupt_charging_mode = True
     env = make_env(params, partition, reward_setting=8)
     # The 16 handcrafted features are deterministic functions of the state, so
     # a probe-local converter instance reads them identically to the env's.
@@ -50,6 +59,7 @@ def record_decisions(partition=3, out_dir=None, max_decisions=None):
     obs, _ = env.reset()
 
     steps, times, focal_ids, actual_actions, batteries = [], [], [], [], []
+    flow_trajectory = []
     contexts, masks = [], []
     agv_feats_all, cs_feats_all = [], []
     done = False
@@ -76,6 +86,9 @@ def record_decisions(partition=3, out_dir=None, max_decisions=None):
         focal_ids.append(focal)
         actual_actions.append(action)
         batteries.append(float(agv.battery))
+        # Cumulative flow-time area up to this decision point (before its
+        # step); branch replays are validated against this trajectory.
+        flow_trajectory.append(float(state.trackers.flow_time_area))
 
         obs, r, done, _, _ = env.step(action)
         n += 1
@@ -86,6 +99,7 @@ def record_decisions(partition=3, out_dir=None, max_decisions=None):
     data = {
         "steps": np.asarray(steps, np.int64),
         "times": np.asarray(times, np.float64),
+        "flow_trajectory": np.asarray(flow_trajectory, np.float64),
         "focal_ids": np.asarray(focal_ids, np.int64),
         "actual_actions": np.asarray(actual_actions, np.int64),
         "batteries": np.asarray(batteries, np.float64),

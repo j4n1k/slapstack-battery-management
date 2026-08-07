@@ -1,15 +1,21 @@
-"""Train and evaluate the three probe ablations on labeled branch costs.
+"""Train and evaluate the three probe ablations on labeled local downtime.
 
 Reads ``wepa_pt{pt}_labeled.npz`` (produced by ``label_branches.py``),
-normalizes each decision's legal-action costs to [0, 1] (min-max per
-decision), splits chronologically by decision index (70/15/15), and trains
+normalizes each decision's legal-action down-times to [0, 1] (min-max per
+decision; the work action is always legal and has downtime 0, so it anchors
+the minimum), splits chronologically by decision index (70/15/15), and trains
 handcrafted / flattened-entities / deepsets-entities models on identical
 data, seeds, and batch order.
 
-Primary metric: masked MSE on normalized costs.  Secondary: masked top-1
-optimal-action accuracy (argmin predicted vs argmin true cost over legal
-actions), R^2, and predicted-vs-actual Pearson correlation over legal
-actions.
+Primary metric: masked MSE on normalized down-times over legal actions, and
+the same over legal charge actions only (actions 1-5).  The charge-only
+subset isolates the informative prediction: among charge targets the downtime
+ordering is monotone in charge amount, so the representation question is
+whether features predict downtime *magnitude* (queue wait, occupancy,
+distance).  Top-1 "optimal action" accuracy is deliberately not reported: for
+downtime the argmin is always the work action, making it degenerate.
+
+Also reported: R^2 and predicted-vs-actual Pearson correlation.
 """
 import argparse
 import json
@@ -43,22 +49,23 @@ def load_labeled(path):
     a = torch.tensor(d["agv_feats"], dtype=torch.float32)
     cs = torch.tensor(d["cs_feats"], dtype=torch.float32)
     mask = torch.tensor(d["masks"].astype(np.float32), dtype=torch.float32)
-    cost = torch.tensor(d["costs"], dtype=torch.float32)
+    target = torch.tensor(d["down_times"], dtype=torch.float32)
     steps = torch.tensor(d["sampled_steps"], dtype=torch.int64)
     order = torch.argsort(steps)
-    return (c[order], a[order], cs[order], mask[order], cost[order], steps[order])
+    return (c[order], a[order], cs[order], mask[order], target[order],
+            steps[order])
 
 
-def normalize_costs(cost, mask):
+def normalize_costs(target, mask):
     """Per-decision min-max normalization over legal actions -> [0, 1]."""
     eps = 1e-8
     legal = mask.bool()
-    c_masked = cost.clone()
-    c_masked[~legal] = float("inf")
-    mn = c_masked.min(dim=1, keepdim=True).values
-    c_masked[~legal] = float("-inf")
-    mx = c_masked.max(dim=1, keepdim=True).values
-    return (cost - mn) / (mx - mn + eps)
+    t_masked = target.clone()
+    t_masked[~legal] = float("inf")
+    mn = t_masked.min(dim=1, keepdim=True).values
+    t_masked[~legal] = float("-inf")
+    mx = t_masked.max(dim=1, keepdim=True).values
+    return (target - mn) / (mx - mn + eps)
 
 
 def split_indices(n, train=0.7, val=0.15):
@@ -77,28 +84,31 @@ def masked_mse(pred, target, mask):
     return diff.mean() if diff.numel() else torch.zeros((), dtype=pred.dtype)
 
 
-def metrics(pred, target, mask):
+def _masked_stats(pred, target, mask):
     m = mask.bool()
     diff = (pred[m] - target[m]) ** 2
     mse = diff.mean().item()
     ss_tot = ((target[m] - target[m].mean()) ** 2).sum()
-    r2 = 1.0 - diff.sum() / ss_tot.clamp(min=1e-12)
-    r2 = r2.item()
-    legal_pred = pred.clone()
-    legal_pred[~m] = float("inf")
-    pred_best = legal_pred.argmin(dim=1)
-    target_best = target.clone()
-    target_best[~m] = float("inf")
-    true_best = target_best.argmin(dim=1)
-    acc = (pred_best == true_best).float().mean().item()
-    corr = np.corrcoef(pred[m].numpy(), target[m].numpy())[0, 1]
-    return {"mse": mse, "rmse": mse ** 0.5, "r2": r2,
-            "optimal_action_acc": acc, "corr": corr}
+    r2 = (1.0 - diff.sum() / ss_tot.clamp(min=1e-12)).item()
+    corr = float(np.corrcoef(pred[m].numpy(), target[m].numpy())[0, 1])
+    return {"mse": mse, "rmse": mse ** 0.5, "r2": r2, "corr": corr}
+
+
+def metrics(pred, target, mask):
+    """Masked stats over all legal actions and over legal charge actions."""
+    n_actions = mask.shape[1]
+    charge = torch.zeros_like(mask)
+    charge[:, 1:n_actions] = 1.0
+    all_m = mask.bool()
+    chg_m = (mask.bool()) & (charge.bool())
+    res = {"all": _masked_stats(pred, target, all_m),
+           "charge": _masked_stats(pred, target, chg_m)}
+    return res
 
 
 def train_model(name, tensors, seed):
-    c, a, cs, mask, cost, steps = tensors
-    norm = normalize_costs(cost, mask)
+    c, a, cs, mask, target, steps = tensors
+    norm = normalize_costs(target, mask)
     n = len(steps)
     tr, va, te = split_indices(n)
     datasets = {
@@ -169,11 +179,18 @@ def run(path, out_dir, seeds=None):
         for seed in seeds or SEEDS:
             r = train_model(name, tensors, seed)
             per_seed.append(r)
-            print(f"  {name} seed {seed}: "
-                  f"mse={r['mse']:.5f} r2={r['r2']:.3f} "
-                  f"acc={r['optimal_action_acc']:.3f} corr={r['corr']:.3f}")
-        summary = {k: float(np.mean([s[k] for s in per_seed]))
-                   for k in per_seed[0]}
+            m_all = r["all"]
+            m_chg = r["charge"]
+            print(f"  {name} seed {seed}: all mse={m_all['mse']:.5f} "
+                  f"r2={m_all['r2']:.3f} corr={m_all['corr']:.3f} | "
+                  f"charge mse={m_chg['mse']:.5f} r2={m_chg['r2']:.3f} "
+                  f"corr={m_chg['corr']:.3f}")
+        summary = {"val_mse": float(np.mean([s["val_mse"] for s in per_seed])),
+                   "best_epoch": float(np.mean([s["best_epoch"] for s in per_seed]))}
+        for group in ["all", "charge"]:
+            for k in per_seed[0][group]:
+                summary[f"{group}_{k}"] = float(
+                    np.mean([s[group][k] for s in per_seed]))
         results[name] = {"per_seed": per_seed, "mean": summary}
     os.makedirs(out_dir, exist_ok=True)
     out_path = osp.join(out_dir, "probe_results.json")
